@@ -1,4 +1,14 @@
-.Rproj.user
+# RStudio and R session files
+.Rproj.user/
+*.Rproj
 .Rhistory
 .RData
 .Ruserdata
+
+# Knitted output and knitr intermediates
+main.html
+*_files/
+*_cache/
+
+# Large raw simulation results (regenerate with run_simulation.R)
+results/raw_*.rds

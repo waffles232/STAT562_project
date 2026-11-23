@@ -1,0 +1,18 @@
+{
+    // Use R 4.5.2 (the version this project was tested on) for the R extension
+    "r.rpath.windows": "C:\\Program Files\\R\\R-4.5.2\\bin\\R.exe",
+    "r.rterm.windows": "C:\\Program Files\\R\\R-4.5.2\\bin\\R.exe",
+    "r.lsp.enabled": true,
+    "r.bracketedPaste": true,
+    "r.plot.useHttpgd": false,
+    "r.sessionWatcher": true,
+
+    // Put R 4.5.2 on PATH in VS Code terminals so `Rscript ...` works
+    "terminal.integrated.env.windows": {
+        "PATH": "C:\\Program Files\\R\\R-4.5.2\\bin;${env:PATH}"
+    },
+
+    "files.associations": {
+        "*.Rmd": "rmd"
+    }
+}

@@ -1,0 +1,192 @@
+---
+title: "Inference after loglinear model selection in sparse tables"
+subtitle: "STAT 562 project: simulation report"
+author: "Group members"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 4.5)
+```
+
+# Overview
+
+For each simulated contingency table we build three 95% Wald intervals for the
+conditional XY log odds ratio $\beta$ and check them against the true value:
+
+1. **Naive**: select a loglinear model on all the data, then fit it to the same data.
+2. **Split**: select on a random half of the individuals (half A), fit on the other half (half B).
+3. **Full model**: no selection; always fit $(XY, XZ, YZ)$.
+
+Every fit is checked with `eMLEloglin` to see whether the maximum likelihood
+estimate (MLE) exists, and if not, whether $\beta$ can still be estimated.
+
+**How the project is organised**
+
+| File | What it does |
+|---|---|
+| `R/pipeline_functions.R` | All functions: true model, fitting, selection, MLE check, one replication, summary |
+| `run_simulation.R` | Runs the simulation grid on several cores and saves `results/raw_<reps>.rds` and `results/summary_<reps>.csv`. This is the slow step. |
+| `main.Rmd` (this file) | Checks the pipeline on the worked examples, then reads the saved results and makes the tables and plots. Knits in seconds. |
+| `render_report.R` | Knits this file from the terminal, finding pandoc if needed |
+
+Run `Rscript run_simulation.R` (quick, 200 replications) or
+`Rscript run_simulation.R full` (2,000 replications) first, then knit this file.
+
+```{r load}
+source("R/pipeline_functions.R")
+```
+
+# The table and the true model
+
+The table is $2 \times 2 \times K$: smoker $X$ (no/yes), disease $Y$ (no/yes),
+and site $Z$ with $K$ levels. Counts are multinomial with total $n$ and cell
+probabilities from the homogeneous-association model
+
+$$\log \mu_{ijk} = \lambda + \lambda^X_i + \lambda^Y_j + \lambda^Z_k + \lambda^{XY}_{ij} + \lambda^{XZ}_{ik} + \lambda^{YZ}_{jk},$$
+
+with $\lambda^{XY}_{\text{yes,yes}} = \beta$. Check: the log odds ratio in every
+site should equal $\beta = 0.5$.
+
+```{r true-model}
+p <- true_probs(0.5, 3)
+sapply(1:3, function(k) {
+  q <- p[(4 * k - 3):(4 * k)]               # (no,no), (yes,no), (no,yes), (yes,yes)
+  log(q[4] * q[1] / (q[2] * q[3]))
+})
+```
+
+# Worked example (check against the project plan)
+
+The 120-person example from the worked plan. The numbers should match the plan:
+AIC 72.67 for the full model, selected model (XY, XZ), naive interval
+(0.038, 1.511), full-model interval (−0.055, 1.545).
+
+```{r example}
+cells3 <- make_cells(3)
+ex_counts <- c(10, 4, 5, 10,   11, 17, 8, 32,   8, 4, 10, 1)
+ftable(xtabs(ex_counts ~ Z + X + Y, data = cells3))
+
+all_models <- unlist(lapply(0:3, function(m) combn(FULL_TERMS, m, simplify = FALSE)),
+                     recursive = FALSE)
+data.frame(
+  model = sapply(all_models, model_name),
+  G2    = sapply(all_models, function(t) round(deviance(fit_ll(ex_counts, cells3, make_formula(t))), 2)),
+  df    = sapply(all_models, function(t) df.residual(fit_ll(ex_counts, cells3, make_formula(t)))),
+  AIC   = sapply(all_models, function(t) round(ic(fit_ll(ex_counts, cells3, make_formula(t)), 2), 2))
+)
+
+sel <- select_back(ex_counts, cells3, "AIC")
+sel$path
+naive_ex <- xy_interval(ex_counts, cells3, sel$terms)
+full_ex  <- xy_interval(ex_counts, cells3, FULL_TERMS)
+round(rbind(naive = unlist(naive_ex[c("est", "se", "lo", "hi")]),
+            full  = unlist(full_ex[c("est", "se", "lo", "hi")])), 3)
+```
+
+# MLE existence with eMLEloglin
+
+`facial_set()` finds the **facial set**: the cells whose fitted counts stay
+positive. A cell outside it has a fitted count of 0, which pushes some parameters
+to $\pm\infty$, so the ordinary MLE does not exist (Fienberg and Rinaldo, 2012).
+Each fit gets one of three statuses:
+
+* **exists**: every cell is in the facial set.
+* **boundary_estimable**: the MLE does not exist, but $\beta$ is still identified
+  by the cells in the facial set; we fit on those cells.
+* **not_estimable**: $\beta$ is infinite; the interval is $(-\infty, \infty)$.
+
+`R/pipeline_functions.R` works around two problems in `eMLEloglin` 1.0.1: it
+crashes when a table has no zero cells, and its help page has the meaning of
+the `facial_set` column backwards (in the code, 1 = keep).
+
+```{r mle-check}
+full_formula <- make_formula(FULL_TERMS)
+sparse       <- c(1, 3, 2, 0,   0, 1, 2, 4,   2, 2, 1, 0)   # zeros put beta at -infinity
+no_smokers_A <- c(3, 0, 2, 0,   4, 3, 5, 6,   2, 4, 1, 3)   # site A has no smokers
+c(sparse       = check_mle(sparse, cells3, full_formula)$status,        # not_estimable
+  no_smokers_A = check_mle(no_smokers_A, cells3, full_formula)$status,  # boundary_estimable
+  example      = check_mle(ex_counts, cells3, full_formula)$status)     # exists
+```
+
+# Simulation results
+
+This section reads the saved results. It uses the full run
+(`results/summary_2000.csv`) if it exists, otherwise the quick run.
+
+```{r read-results}
+summ_file <- if (file.exists("results/summary_2000.csv")) "results/summary_2000.csv" else "results/summary_200.csv"
+if (!file.exists(summ_file)) stop("No results yet: run `Rscript run_simulation.R` first.")
+summ <- read.csv(summ_file)
+cat("Using", summ_file, "with", summ$R[1], "replications per setting\n")
+```
+
+Columns, for each setting and method:
+
+* `keep`: share of tables where XY was kept, so an interval was reported (1 for the full model)
+* `n_int`: number of intervals reported
+* `fail`: share of reported intervals where $\beta$ was not estimable
+* `boundary`: share where the MLE did not exist but $\beta$ was estimable
+* `cov`: coverage among estimable intervals, with `mcse` $= \sqrt{\text{cov}(1-\text{cov})/K}$
+* `cov_inf`: coverage counting failures as infinite intervals that cover (flattering)
+* `width`: median width among estimable intervals
+* `heur_agree`: share where the rough rule ($|\hat\beta| > 10$ or SE > 5) agrees with `eMLEloglin`
+
+For $\beta = 0$, coverage is conditional on XY being kept, which usually means
+the sample happened to show a spurious association, so low naive coverage there
+is expected. When coverage is exactly 1, the MCSE formula gives 0; report it as
+"≥ 0.99" instead.
+
+```{r key-table}
+knitr::kable(summ[summ$rule == "AIC" & summ$K == 3 & summ$beta == 0.5,
+                  c("n", "per_cell", "method", "keep", "n_int", "fail", "boundary",
+                    "cov", "mcse", "width")], row.names = FALSE)
+```
+
+# Plots
+
+Coverage (±2 Monte Carlo SE), median width and failure rate against people per
+cell, for AIC selection. Solid lines: $K = 3$ (12 cells); dashed: $K = 6$ (24 cells).
+
+```{r plots, fig.height = 8}
+cols <- c(naive = "#1f6fd1", split = "grey55", full = "black")
+plot_measure <- function(measure, ylab, ylim, rule = "AIC", ref = NULL) {
+  par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+  for (b in sort(unique(summ$beta))) {
+    d <- summ[summ$rule == rule & summ$beta == b, ]
+    plot(NA, xlim = range(d$per_cell), ylim = ylim, log = "x",
+         xlab = "people per cell (log scale)", ylab = ylab,
+         main = bquote(beta == .(b)))
+    if (!is.null(ref)) abline(h = ref, lty = 3, col = "grey40")
+    for (m in names(cols)) for (k in unique(d$K)) {
+      dd <- d[d$method == m & d$K == k, ]; dd <- dd[order(dd$per_cell), ]
+      y <- dd[[measure]]
+      lines(dd$per_cell, y, col = cols[m], lwd = 2, lty = if (k == 3) 1 else 2)
+      points(dd$per_cell, y, col = cols[m], pch = 19, cex = 0.7)
+      if (measure == "cov") arrows(dd$per_cell, y - 2 * dd$mcse, dd$per_cell,
+                                   pmin(y + 2 * dd$mcse, 1),
+                                   angle = 90, code = 3, length = 0.02, col = cols[m])
+    }
+    legend("bottomright", legend = names(cols), col = cols, lwd = 2, bty = "n", cex = 0.8)
+  }
+}
+plot_measure("cov",   "coverage given XY kept", c(0.5, 1), ref = 0.95)
+plot_measure("width", "median interval width",  c(0, 6))
+plot_measure("fail",  "share of intervals that failed", c(0, 0.4))
+```
+
+# Results to copy back
+
+```{r copy-back}
+key <- summ[summ$rule == "AIC" & summ$beta %in% c(0, 0.5),
+            c("K", "beta", "n", "per_cell", "method", "keep", "n_int", "fail",
+              "boundary", "cov", "mcse", "cov_inf", "width", "heur_agree")]
+print(key, row.names = FALSE)
+sessionInfo()
+```

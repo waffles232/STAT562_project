@@ -1,0 +1,175 @@
+# Pipeline functions for the STAT 562 project:
+# inference after loglinear model selection in sparse contingency tables.
+#
+# Sourced by run_simulation.R (to run the grid) and main.Rmd (for the worked
+# examples). Requires the eMLEloglin package (and its dependency lpSolveAPI).
+
+suppressPackageStartupMessages(library(eMLEloglin))
+
+SEED <- 562   # base seed; each replication sets its own seed from this
+
+# ---- The table and the true model -------------------------------------------
+# 2 x 2 x K table: smoker X (no/yes), disease Y (no/yes), site Z with K levels.
+# X varies fastest, then Y, then Z (this order is used everywhere).
+make_cells <- function(K) {
+  expand.grid(X = c("no", "yes"), Y = c("no", "yes"), Z = LETTERS[seq_len(K)])
+}
+
+# Cell probabilities from the homogeneous-association model (XY, XZ, YZ)
+# with true conditional XY log odds ratio beta. Site effects for K = 3 are the
+# ones in the worked example; for larger K the same pattern repeats.
+true_probs <- function(beta, K) {
+  cells <- make_cells(K)
+  x <- cells$X == "yes"; y <- cells$Y == "yes"; k <- as.integer(cells$Z)
+  z_main <- rep_len(c(0,  0.4, -0.1), K)[k]
+  xz     <- rep_len(c(0,  0.5, -0.4), K)[k]
+  yz     <- rep_len(c(0,  0.0,  0.6), K)[k]
+  eta <- -0.2 * x - 0.3 * y + z_main + beta * x * y + xz * x + yz * y
+  exp(eta) / sum(exp(eta))
+}
+
+# ---- Model fitting ------------------------------------------------------------
+FULL_TERMS <- c("X:Y", "X:Z", "Y:Z")
+
+make_formula <- function(terms) reformulate(c("X", "Y", "Z", terms), response = "n")
+
+model_name <- function(terms) {
+  if (length(terms)) paste0("(", gsub(":", "", paste(terms, collapse = ", ")), ")") else "(X, Y, Z)"
+}
+
+fit_ll <- function(counts, cells, formula) {
+  suppressWarnings(glm(formula, family = poisson, data = cbind(cells, n = counts)))
+}
+
+# Information criterion: -2 log-likelihood + k * (number of parameters)
+ic <- function(fit, k) -2 * as.numeric(logLik(fit)) + k * length(coef(fit))
+
+# ---- MLE existence with eMLEloglin ---------------------------------------------
+# Returns status = "exists", "boundary_estimable", "not_estimable" (or "boundary"
+# when the model has no XY term), plus `keep` = cells in the facial set.
+#
+# Works around two problems in eMLEloglin 1.0.1:
+#  1. facial_set() crashes ("object 'new_y' not found") when no cell is zero,
+#     so that case is handled here without calling it (the MLE always exists).
+#  2. Its help page has the facial_set column backwards: in the code,
+#     1 = cell is in the facial set (keep), 0 = problem cell.
+# beta is estimable iff the unit vector for the XY coefficient lies in the row
+# space of the design matrix restricted to the facial set (a rank test). Do not
+# use "glm's XY coefficient is not NA": glm may alias a different column.
+check_mle <- function(counts, cells, formula) {
+  X <- model.matrix(formula, data = cbind(cells, n = counts))
+  cvec <- as.numeric(colnames(X) == "Xyes:Yyes")
+  if (all(counts > 0)) return(list(status = "exists", keep = rep(TRUE, length(counts))))
+  if (sum(counts > 0) < 2) return(list(status = "not_estimable", keep = counts > 0))
+  fs <- facial_set(data = cbind(cells, n = counts), formula = formula)
+  keep <- fs$face$facial_set == 1
+  if (all(keep)) return(list(status = "exists", keep = keep))
+  if (!any(cvec == 1)) return(list(status = "boundary", keep = keep))
+  XF <- X[keep, , drop = FALSE]
+  estimable <- qr(XF)$rank == qr(rbind(XF, cvec))$rank
+  list(status = if (estimable) "boundary_estimable" else "not_estimable", keep = keep)
+}
+
+# ---- Selection ----------------------------------------------------------------
+# Backward elimination over the two-way terms, all main effects kept. Each round
+# drops the term whose removal most lowers the IC; stops when no drop helps.
+# AIC: k = 2. BIC: k = log(number of people in the table being selected on).
+select_back <- function(counts, cells, rule) {
+  k <- if (rule == "AIC") 2 else log(sum(counts))
+  cur <- FULL_TERMS
+  cur_ic <- ic(fit_ll(counts, cells, make_formula(cur)), k)
+  path <- model_name(cur)
+  repeat {
+    if (!length(cur)) break
+    cand <- sapply(cur, function(d) ic(fit_ll(counts, cells, make_formula(setdiff(cur, d))), k))
+    if (min(cand) >= cur_ic) break
+    cur <- setdiff(cur, names(which.min(cand))); cur_ic <- min(cand)
+    path <- c(path, model_name(cur))
+  }
+  list(terms = cur, formula = make_formula(cur), path = path)
+}
+
+# ---- Interval for beta ----------------------------------------------------------
+# kept = FALSE if the model has no XY term (analyst reports no interval).
+# heur_fail = the rough rule (|beta-hat| > 10 or SE > 5) from the ordinary glm fit,
+# kept only to compare with eMLEloglin.
+xy_interval <- function(counts, cells, terms) {
+  out <- list(kept = "X:Y" %in% terms, est = NA, se = NA, lo = NA, hi = NA,
+              status = NA, heur_fail = NA)
+  if (!out$kept) return(out)
+  f <- make_formula(terms)
+  tryCatch({
+    raw <- fit_ll(counts, cells, f)
+    b_raw <- coef(raw)[["Xyes:Yyes"]]; s_raw <- sqrt(diag(vcov(raw)))[["Xyes:Yyes"]]
+    out$heur_fail <- abs(b_raw) > 10 || s_raw > 5
+    chk <- check_mle(counts, cells, f)
+    out$status <- chk$status
+    if (chk$status == "not_estimable") {
+      out$lo <- -Inf; out$hi <- Inf
+    } else {
+      fit <- suppressWarnings(glm(f, family = poisson,
+                                  data = cbind(cells, n = counts)[chk$keep, ]))
+      out$est <- coef(fit)[["Xyes:Yyes"]]
+      out$se  <- sqrt(diag(vcov(fit)))[["Xyes:Yyes"]]
+      out$lo  <- out$est - 1.96 * out$se; out$hi <- out$est + 1.96 * out$se
+    }
+    out
+  }, error = function(e) { out$status <- "error"; out$lo <- -Inf; out$hi <- Inf; out })
+}
+
+# ---- One replication -------------------------------------------------------------
+# s = one row of the settings grid (n, beta, K, rule, eps, setting); r = replication.
+# Each replication sets its own seed, so results do not depend on the number of cores.
+simulate_one <- function(s, r) {
+  set.seed(SEED * 1e6 + s$setting * 1e4 + r)
+  cells  <- make_cells(s$K)
+  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K)))
+
+  sel   <- select_back(counts, cells, s$rule)
+  naive <- xy_interval(counts, cells, sel$terms)
+
+  person <- rep(seq_along(counts), counts)          # one entry per person
+  inA    <- runif(length(person)) < s$eps
+  cA <- tabulate(person[inA],  nbins = length(counts))
+  cB <- tabulate(person[!inA], nbins = length(counts))
+  selA  <- select_back(cA, cells, s$rule)
+  split <- xy_interval(cB, cells, selA$terms)
+
+  full  <- xy_interval(counts, cells, FULL_TERMS)
+
+  rows <- lapply(list(naive = naive, split = split, full = full), as.data.frame)
+  out  <- do.call(rbind, rows)
+  out$method     <- names(rows)
+  out$rep        <- r
+  out$setting    <- s$setting
+  out$zero_cells <- sum(counts == 0)
+  out
+}
+
+# ---- Summary ---------------------------------------------------------------------
+# One row per setting and method; see main.Rmd for what each column means.
+summarise_results <- function(raw) {
+  summ <- do.call(rbind, lapply(split(raw, list(raw$setting, raw$method), drop = TRUE), function(d) {
+    rep_int <- d[d$kept, ]
+    ok      <- rep_int[rep_int$status %in% c("exists", "boundary_estimable"), ]
+    covered <- ok$lo <= d$beta[1] & d$beta[1] <= ok$hi
+    cov     <- if (nrow(ok)) mean(covered) else NA
+    data.frame(
+      setting = d$setting[1], method = d$method[1], n = d$n[1], K = d$K[1],
+      per_cell = round(d$n[1] / (4 * d$K[1]), 1), beta = d$beta[1], rule = d$rule[1],
+      R = nrow(d), keep = mean(d$kept), n_int = nrow(rep_int),
+      fail = if (nrow(rep_int)) mean(rep_int$status %in% c("not_estimable", "error")) else NA,
+      boundary = if (nrow(rep_int)) mean(rep_int$status == "boundary_estimable") else NA,
+      cov = cov, mcse = if (nrow(ok)) sqrt(cov * (1 - cov) / nrow(ok)) else NA,
+      cov_inf = if (nrow(rep_int)) (sum(covered) + sum(!rep_int$status %in% c("exists", "boundary_estimable"))) / nrow(rep_int) else NA,
+      width = if (nrow(ok)) median(ok$hi - ok$lo) else NA,
+      heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA
+    )
+  }))
+  summ <- summ[order(summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
+  num <- sapply(summ, is.numeric)
+  summ[num] <- lapply(summ[num], function(v) round(v, 3))
+  rownames(summ) <- NULL
+  summ
+}
+

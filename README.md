@@ -1,0 +1,40 @@
+# Inference after loglinear model selection in sparse tables
+
+STAT 562 project code. A simulation study comparing naive, sample-split and
+full-model Wald intervals for a conditional odds ratio after loglinear model
+selection, as contingency tables become sparse.
+
+## Requirements
+- R 4.5 (tested on 4.5.2)
+- R packages: `lpSolveAPI`, `rmarkdown`, `knitr`, and `eMLEloglin` 1.0.1, which is archived on CRAN:
+
+```r
+install.packages(c("lpSolveAPI", "rmarkdown", "knitr"))
+install.packages(
+  "https://cran.r-project.org/src/contrib/Archive/eMLEloglin/eMLEloglin_1.0.1.tar.gz",
+  repos = NULL, type = "source"
+)
+```
+
+- pandoc, to knit the report (`winget install --id JohnMacFarlane.Pandoc` on Windows)
+
+## Running
+From a terminal in this folder:
+
+```
+Rscript run_simulation.R          # quick check: 200 replications per setting
+Rscript run_simulation.R full     # full study: 2,000 replications per setting
+Rscript render_report.R           # knits main.Rmd to main.html
+```
+
+## Files
+| File | Purpose |
+|---|---|
+| `R/pipeline_functions.R` | All model, selection, MLE-check and simulation functions |
+| `run_simulation.R` | Runs the 80-setting grid in parallel; saves to `results/` |
+| `main.Rmd` | Report: checks on worked examples, results tables and plots |
+| `render_report.R` | Knits `main.Rmd`, locating pandoc if needed |
+| `results/summary_<reps>.csv` | Coverage, Monte Carlo SE, failure rates and widths per setting |
+
+Results are reproducible: each replication sets its own seed from its setting
+and replication number, so output does not depend on the number of cores.
