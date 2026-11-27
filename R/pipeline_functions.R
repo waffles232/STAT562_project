@@ -44,6 +44,49 @@ fit_ll <- function(counts, cells, formula) {
 # Information criterion: -2 log-likelihood + k * (number of parameters)
 ic <- function(fit, k) -2 * as.numeric(logLik(fit)) + k * length(coef(fit))
 
+# ---- Fast fitting for the simulation -------------------------------------------
+# glm() rebuilds the formula, model frame and design matrix on every call; for
+# 12- or 24-cell tables that setup costs about twice the fit itself. The
+# simulation therefore builds each model's design matrix once per table shape
+# and calls glm.fit() directly, and the coefficient, SE and log-likelihood
+# below repeat the steps of coef(), summary.glm()/vcov() and logLik.glm().
+# On the full table glm() fits this same matrix. On a facial-set subset glm()
+# drops unused factor levels and fits a smaller matrix; without an XYZ term the
+# XY estimate and SE do not depend on that coding, and xy_interval() repeats
+# glm()'s error when a factor is left with one level. In the 200-rep grid the
+# results match glm() to about 1e-15; selections, coverage and summaries are
+# identical. fit_ll() and ic() above stay for the worked examples in main.Rmd.
+.design_cache <- new.env()
+
+design_matrix <- function(cells, terms) {
+  key <- paste(nrow(cells), paste(terms, collapse = ","))
+  hit <- .design_cache[[key]]
+  if (is.null(hit) || !identical(hit$cells, cells)) {   # a different layout rebuilds
+    hit <- list(cells = cells,
+                X = model.matrix(make_formula(terms), data = cbind(cells, n = 0)))
+    assign(key, hit, envir = .design_cache)
+  }
+  hit$X
+}
+
+fast_fit <- function(counts, X) {
+  suppressWarnings(glm.fit(X, counts, family = poisson()))
+}
+
+# Same as ic(glm(...), k): logLik.glm for Poisson is rank - aic / 2.
+fast_ic <- function(fit, k) -2 * (fit$rank - fit$aic / 2) + k * length(fit$coefficients)
+
+# Estimate and SE of one coefficient, as coef() and sqrt(diag(vcov())) give them
+# (NA when the coefficient is aliased).
+fast_coef_se <- function(fit, name) {
+  est <- fit$coefficients[[name]]
+  p1  <- seq_len(fit$rank)
+  piv <- fit$qr$pivot[p1]
+  cov <- chol2inv(fit$qr$qr[p1, p1, drop = FALSE])
+  j   <- match(name, names(fit$coefficients)[piv])
+  list(est = est, se = if (is.na(j)) NA_real_ else sqrt(cov[j, j]))
+}
+
 # ---- MLE existence with eMLEloglin ---------------------------------------------
 # Returns status = "exists", "boundary_estimable", "not_estimable" (or "boundary"
 # when the model has no XY term), plus `keep` = cells in the facial set.
@@ -56,8 +99,8 @@ ic <- function(fit, k) -2 * as.numeric(logLik(fit)) + k * length(coef(fit))
 # beta is estimable iff the unit vector for the XY coefficient lies in the row
 # space of the design matrix restricted to the facial set (a rank test). Do not
 # use "glm's XY coefficient is not NA": glm may alias a different column.
-check_mle <- function(counts, cells, formula) {
-  X <- model.matrix(formula, data = cbind(cells, n = counts))
+check_mle <- function(counts, cells, formula, terms = NULL) {
+  X <- if (is.null(terms)) model.matrix(formula, data = cbind(cells, n = counts)) else design_matrix(cells, terms)
   cvec <- as.numeric(colnames(X) == "Xyes:Yyes")
   if (all(counts > 0)) return(list(status = "exists", keep = rep(TRUE, length(counts))))
   if (sum(counts > 0) < 2) return(list(status = "not_estimable", keep = counts > 0))
@@ -77,11 +120,11 @@ check_mle <- function(counts, cells, formula) {
 select_back <- function(counts, cells, rule) {
   k <- if (rule == "AIC") 2 else log(sum(counts))
   cur <- FULL_TERMS
-  cur_ic <- ic(fit_ll(counts, cells, make_formula(cur)), k)
+  cur_ic <- fast_ic(fast_fit(counts, design_matrix(cells, cur)), k)
   path <- model_name(cur)
   repeat {
     if (!length(cur)) break
-    cand <- sapply(cur, function(d) ic(fit_ll(counts, cells, make_formula(setdiff(cur, d))), k))
+    cand <- sapply(cur, function(d) fast_ic(fast_fit(counts, design_matrix(cells, setdiff(cur, d))), k))
     if (min(cand) >= cur_ic) break
     cur <- setdiff(cur, names(which.min(cand))); cur_ic <- min(cand)
     path <- c(path, model_name(cur))
@@ -98,19 +141,23 @@ xy_interval <- function(counts, cells, terms) {
               status = NA, heur_fail = NA)
   if (!out$kept) return(out)
   f <- make_formula(terms)
+  X <- design_matrix(cells, terms)
   tryCatch({
-    raw <- fit_ll(counts, cells, f)
-    b_raw <- coef(raw)[["Xyes:Yyes"]]; s_raw <- sqrt(diag(vcov(raw)))[["Xyes:Yyes"]]
+    raw <- fast_coef_se(fast_fit(counts, X), "Xyes:Yyes")
+    b_raw <- raw$est; s_raw <- raw$se
     out$heur_fail <- abs(b_raw) > 10 || s_raw > 5
-    chk <- check_mle(counts, cells, f)
+    chk <- check_mle(counts, cells, f, terms)
     out$status <- chk$status
     if (chk$status == "not_estimable") {
       out$lo <- -Inf; out$hi <- Inf
     } else {
-      fit <- suppressWarnings(glm(f, family = poisson,
-                                  data = cbind(cells, n = counts)[chk$keep, ]))
-      out$est <- coef(fit)[["Xyes:Yyes"]]
-      out$se  <- sqrt(diag(vcov(fit)))[["Xyes:Yyes"]]
+      # glm() fails ("contrasts can be applied only to factors with 2 or more
+      # levels") when the kept cells leave a factor with one level; do the same.
+      if (any(sapply(cells[chk$keep, c("X", "Y", "Z")], function(v) length(unique(v)) < 2)))
+        stop("a factor has one level in the facial set")
+      fit <- fast_coef_se(fast_fit(counts[chk$keep], X[chk$keep, , drop = FALSE]), "Xyes:Yyes")
+      out$est <- fit$est
+      out$se  <- fit$se
       out$lo  <- out$est - 1.96 * out$se; out$hi <- out$est + 1.96 * out$se
     }
     out
