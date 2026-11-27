@@ -79,6 +79,54 @@ fast_fit <- function(counts, X) {
   suppressWarnings(glm.fit(X, counts, family = poisson()))
 }
 
+# Within one replication the same model is often fitted to the same counts more
+# than once (the full model in selection, then for the naive and full
+# intervals). cached_fit() keeps each fit until simulate_one() clears the cache
+# for the next table. glm.fit() is deterministic, so this changes no result.
+.fit_cache <- new.env()
+cached_fit <- function(counts, X, id) {
+  key <- paste(id, paste(counts, collapse = ","))
+  hit <- .fit_cache[[key]]
+  if (is.null(hit)) { hit <- fast_fit(counts, X); assign(key, hit, envir = .fit_cache) }
+  hit
+}
+
+# -2 log-likelihood + k p for one candidate in selection. Every model below the
+# full one is decomposable, so its fitted counts have a closed form (margins
+# multiplied and divided; 0/0 = 0) and need no iterative fit. Only the full
+# (XY, XZ, YZ) model is fitted with glm.fit(). p = number of design columns,
+# as length(coef()) counts them. The closed form is the exact MLE; glm.fit()
+# reaches it to its convergence tolerance (deviance change < 1e-8), so the IC
+# values agree to that tolerance. On the old 200-rep grid (K = 3, 6) that
+# tolerance flipped the selection in a handful of near-tied tables out of
+# 64,000, so to reproduce old results exactly the closed form is used only for
+# K > CLOSED_FORM_MIN_K = 6; K = 3 and 6 keep glm.fit() for every candidate.
+# The closed form makes selection about 4 times faster at K = 50, where
+# glm.fit() runs 25 iterations on sparse tables.
+CLOSED_FORM_MIN_K <- 6
+sel_ic <- function(counts, cells, terms, k) {
+  X <- design_matrix(cells, terms)
+  K <- nrow(cells) / 4
+  if (K <= CLOSED_FORM_MIN_K || setequal(terms, FULL_TERMS))
+    return(fast_ic(cached_fit(counts, X, paste(terms, collapse = ",")), k))
+  a <- array(counts, c(2, 2, K)); N <- sum(counts)
+  mxy <- apply(a, c(1, 2), sum); mxz <- apply(a, c(1, 3), sum); myz <- apply(a, c(2, 3), sum)
+  mx <- rowSums(mxy); my <- colSums(mxy); mz <- colSums(mxz)
+  i <- rep(1:2, 2 * K); j <- rep(rep(1:2, each = 2), K); l <- rep(seq_len(K), each = 4)
+  key <- if (length(terms)) paste(sort(terms), collapse = ",") else "none"
+  m <- switch(key,
+    none            = mx[i] * my[j] * mz[l] / N^2,
+    "X:Y"           = mxy[cbind(i, j)] * mz[l] / N,
+    "X:Z"           = mxz[cbind(i, l)] * my[j] / N,
+    "Y:Z"           = myz[cbind(j, l)] * mx[i] / N,
+    "X:Y,X:Z"       = mxy[cbind(i, j)] * mxz[cbind(i, l)] / mx[i],
+    "X:Y,Y:Z"       = mxy[cbind(i, j)] * myz[cbind(j, l)] / my[j],
+    "X:Z,Y:Z"       = mxz[cbind(i, l)] * myz[cbind(j, l)] / mz[l],
+    stop("unknown model ", key))
+  m[is.nan(m)] <- 0
+  -2 * sum(dpois(counts, m, log = TRUE)) + k * ncol(X)
+}
+
 # Same as ic(glm(...), k): logLik.glm for Poisson is rank - aic / 2.
 fast_ic <- function(fit, k) -2 * (fit$rank - fit$aic / 2) + k * length(fit$coefficients)
 
@@ -129,12 +177,12 @@ check_mle <- function(counts, cells, formula, terms = NULL) {
 select_back <- function(counts, cells, rule, keep = character()) {
   k <- if (rule == "AIC") 2 else log(sum(counts))
   cur <- FULL_TERMS
-  cur_ic <- fast_ic(fast_fit(counts, design_matrix(cells, cur)), k)
+  cur_ic <- sel_ic(counts, cells, cur, k)
   path <- model_name(cur)
   repeat {
     droppable <- setdiff(cur, keep)
     if (!length(droppable)) break
-    cand <- sapply(droppable, function(d) fast_ic(fast_fit(counts, design_matrix(cells, setdiff(cur, d))), k))
+    cand <- sapply(droppable, function(d) sel_ic(counts, cells, setdiff(cur, d), k))
     if (min(cand) >= cur_ic) break
     cur <- setdiff(cur, names(which.min(cand))); cur_ic <- min(cand)
     path <- c(path, model_name(cur))
@@ -153,7 +201,8 @@ xy_interval <- function(counts, cells, terms) {
   f <- make_formula(terms)
   X <- design_matrix(cells, terms)
   tryCatch({
-    raw <- fast_coef_se(fast_fit(counts, X), "Xyes:Yyes")
+    tid <- paste(terms, collapse = ",")
+    raw <- fast_coef_se(cached_fit(counts, X, tid), "Xyes:Yyes")
     b_raw <- raw$est; s_raw <- raw$se
     out$heur_fail <- abs(b_raw) > 10 || s_raw > 5
     chk <- check_mle(counts, cells, f, terms)
@@ -165,7 +214,8 @@ xy_interval <- function(counts, cells, terms) {
       # levels") when the kept cells leave a factor with one level; do the same.
       if (any(sapply(cells[chk$keep, c("X", "Y", "Z")], function(v) length(unique(v)) < 2)))
         stop("a factor has one level in the facial set")
-      fit <- fast_coef_se(fast_fit(counts[chk$keep], X[chk$keep, , drop = FALSE]), "Xyes:Yyes")
+      fit <- fast_coef_se(cached_fit(counts[chk$keep], X[chk$keep, , drop = FALSE],
+                                     paste(tid, paste(which(chk$keep), collapse = "."))), "Xyes:Yyes")
       out$est <- fit$est
       out$se  <- fit$se
       out$lo  <- out$est - 1.96 * out$se; out$hi <- out$est + 1.96 * out$se
@@ -212,6 +262,7 @@ simulate_one <- function(s, r) {
   seed_id <- if (is.null(s$seed_id)) s$setting else s$seed_id
   keep    <- if (isTRUE(s$keep_xy)) "X:Y" else character()
   set.seed(SEED * 1e6 + seed_id * 1e4 + r)
+  rm(list = ls(.fit_cache), envir = .fit_cache)     # fits are cached per table
   cells  <- make_cells(s$K)
   counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth)))
 
