@@ -123,14 +123,18 @@ check_mle <- function(counts, cells, formula, terms = NULL) {
 # Backward elimination over the two-way terms, all main effects kept. Each round
 # drops the term whose removal most lowers the IC; stops when no drop helps.
 # AIC: k = 2. BIC: k = log(number of people in the table being selected on).
-select_back <- function(counts, cells, rule) {
+# keep = terms that are never dropped. keep = "X:Y" forces XY into every
+# candidate model, so selection runs only over XZ and YZ. The default (keep
+# nothing) is the original selection, unchanged.
+select_back <- function(counts, cells, rule, keep = character()) {
   k <- if (rule == "AIC") 2 else log(sum(counts))
   cur <- FULL_TERMS
   cur_ic <- fast_ic(fast_fit(counts, design_matrix(cells, cur)), k)
   path <- model_name(cur)
   repeat {
-    if (!length(cur)) break
-    cand <- sapply(cur, function(d) fast_ic(fast_fit(counts, design_matrix(cells, setdiff(cur, d))), k))
+    droppable <- setdiff(cur, keep)
+    if (!length(droppable)) break
+    cand <- sapply(droppable, function(d) fast_ic(fast_fit(counts, design_matrix(cells, setdiff(cur, d))), k))
     if (min(cand) >= cur_ic) break
     cur <- setdiff(cur, names(which.min(cand))); cur_ic <- min(cand)
     path <- c(path, model_name(cur))
@@ -172,20 +176,26 @@ xy_interval <- function(counts, cells, terms) {
 
 # ---- One replication -------------------------------------------------------------
 # s = one row of the settings grid (n, beta, K, rule, eps, truth, setting); r = replication.
+# Optional columns: keep_xy (TRUE = naive and split never drop XY; default FALSE)
+# and seed_id (the setting number the seed is taken from; default setting).
+# A keep_xy = TRUE setting uses its keep_xy = FALSE twin's seed_id, so both see
+# the same tables and differ only in selection.
 # Each replication sets its own seed, so results do not depend on the number of cores.
 simulate_one <- function(s, r) {
-  set.seed(SEED * 1e6 + s$setting * 1e4 + r)
+  seed_id <- if (is.null(s$seed_id)) s$setting else s$seed_id
+  keep    <- if (isTRUE(s$keep_xy)) "X:Y" else character()
+  set.seed(SEED * 1e6 + seed_id * 1e4 + r)
   cells  <- make_cells(s$K)
   counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth)))
 
-  sel   <- select_back(counts, cells, s$rule)
+  sel   <- select_back(counts, cells, s$rule, keep)
   naive <- xy_interval(counts, cells, sel$terms)
 
   person <- rep(seq_along(counts), counts)          # one entry per person
   inA    <- runif(length(person)) < s$eps
   cA <- tabulate(person[inA],  nbins = length(counts))
   cB <- tabulate(person[!inA], nbins = length(counts))
-  selA  <- select_back(cA, cells, s$rule)
+  selA  <- select_back(cA, cells, s$rule, keep)
   split <- xy_interval(cB, cells, selA$terms)
 
   full  <- xy_interval(counts, cells, FULL_TERMS)
@@ -220,6 +230,7 @@ summarise_results <- function(raw) {
       setting = d$setting[1], method = d$method[1], n = d$n[1], K = d$K[1],
       per_cell = round(d$n[1] / (4 * d$K[1]), 1), beta = d$beta[1], rule = d$rule[1],
       truth = if (is.null(d$truth)) "current" else d$truth[1],
+      keep_xy = if (is.null(d$keep_xy)) FALSE else d$keep_xy[1],
       R = nrow(d), keep = mean(d$kept), n_int = nrow(rep_int),
       fail = if (nrow(rep_int)) mean(rep_int$status %in% c("not_estimable", "error")) else NA,
       boundary = if (nrow(rep_int)) mean(rep_int$status == "boundary_estimable") else NA,
@@ -231,7 +242,7 @@ summarise_results <- function(raw) {
       heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA
     )
   }))
-  summ <- summ[order(match(summ$truth, TRUTHS), summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
+  summ <- summ[order(match(summ$truth, TRUTHS), summ$keep_xy, summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
   num <- sapply(summ, is.numeric)
   summ[num] <- lapply(summ[num], function(v) round(v, 3))
   rownames(summ) <- NULL
