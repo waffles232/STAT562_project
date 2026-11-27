@@ -11,13 +11,18 @@ SEED <- 562   # base seed; each replication sets its own seed from this
 # ---- The table and the true model -------------------------------------------
 # 2 x 2 x K table: smoker X (no/yes), disease Y (no/yes), site Z with K levels.
 # X varies fastest, then Y, then Z (this order is used everywhere).
+# Sites are A, B, C, ... up to K = 26; beyond that, Z01, Z02, ... (LETTERS has
+# only 26 entries). Both sort in site order, so as.integer(Z) is the site number.
 make_cells <- function(K) {
-  expand.grid(X = c("no", "yes"), Y = c("no", "yes"), Z = LETTERS[seq_len(K)])
+  sites <- if (K <= 26) LETTERS[seq_len(K)] else sprintf("Z%02d", seq_len(K))
+  expand.grid(X = c("no", "yes"), Y = c("no", "yes"), Z = sites)
 }
 
 # Cell probabilities from the homogeneous-association model (XY, XZ, YZ)
 # with true conditional XY log odds ratio beta. Site effects for K = 3 are the
-# ones in the worked example; for larger K the same pattern repeats.
+# ones in the worked example; for larger K the same pattern repeats: site k
+# takes the effects of site ((k - 1) %% 3) + 1, so K = 50 is 16 full copies of
+# the 3-site pattern plus sites 1-2 again.
 # truth sets which site effects are real, so that selection has something it
 # can rightly drop: "current" (XZ and YZ real), "no_xz", "no_yz", "neither".
 TRUTHS <- c("current", "no_xz", "no_yz", "neither")
