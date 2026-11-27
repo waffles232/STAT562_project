@@ -18,12 +18,18 @@ make_cells <- function(K) {
 # Cell probabilities from the homogeneous-association model (XY, XZ, YZ)
 # with true conditional XY log odds ratio beta. Site effects for K = 3 are the
 # ones in the worked example; for larger K the same pattern repeats.
-true_probs <- function(beta, K) {
+# truth sets which site effects are real, so that selection has something it
+# can rightly drop: "current" (XZ and YZ real), "no_xz", "no_yz", "neither".
+TRUTHS <- c("current", "no_xz", "no_yz", "neither")
+true_probs <- function(beta, K, truth = "current") {
+  stopifnot(truth %in% TRUTHS)
   cells <- make_cells(K)
   x <- cells$X == "yes"; y <- cells$Y == "yes"; k <- as.integer(cells$Z)
   z_main <- rep_len(c(0,  0.4, -0.1), K)[k]
   xz     <- rep_len(c(0,  0.5, -0.4), K)[k]
   yz     <- rep_len(c(0,  0.0,  0.6), K)[k]
+  if (truth %in% c("no_xz", "neither")) xz <- 0 * xz
+  if (truth %in% c("no_yz", "neither")) yz <- 0 * yz
   eta <- -0.2 * x - 0.3 * y + z_main + beta * x * y + xz * x + yz * y
   exp(eta) / sum(exp(eta))
 }
@@ -165,12 +171,12 @@ xy_interval <- function(counts, cells, terms) {
 }
 
 # ---- One replication -------------------------------------------------------------
-# s = one row of the settings grid (n, beta, K, rule, eps, setting); r = replication.
+# s = one row of the settings grid (n, beta, K, rule, eps, truth, setting); r = replication.
 # Each replication sets its own seed, so results do not depend on the number of cores.
 simulate_one <- function(s, r) {
   set.seed(SEED * 1e6 + s$setting * 1e4 + r)
   cells  <- make_cells(s$K)
-  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K)))
+  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth)))
 
   sel   <- select_back(counts, cells, s$rule)
   naive <- xy_interval(counts, cells, sel$terms)
@@ -213,6 +219,7 @@ summarise_results <- function(raw) {
     data.frame(
       setting = d$setting[1], method = d$method[1], n = d$n[1], K = d$K[1],
       per_cell = round(d$n[1] / (4 * d$K[1]), 1), beta = d$beta[1], rule = d$rule[1],
+      truth = if (is.null(d$truth)) "current" else d$truth[1],
       R = nrow(d), keep = mean(d$kept), n_int = nrow(rep_int),
       fail = if (nrow(rep_int)) mean(rep_int$status %in% c("not_estimable", "error")) else NA,
       boundary = if (nrow(rep_int)) mean(rep_int$status == "boundary_estimable") else NA,
@@ -224,7 +231,7 @@ summarise_results <- function(raw) {
       heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA
     )
   }))
-  summ <- summ[order(summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
+  summ <- summ[order(match(summ$truth, TRUTHS), summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
   num <- sapply(summ, is.numeric)
   summ[num] <- lapply(summ[num], function(v) round(v, 3))
   rownames(summ) <- NULL

@@ -125,6 +125,12 @@ summ_file <- if (file.exists("results/summary_2000.csv")) "results/summary_2000.
 if (!file.exists(summ_file)) stop("No results yet: run `Rscript run_simulation.R` first.")
 summ <- read.csv(summ_file)
 cat("Using", summ_file, "with", summ$R[1], "replications per setting\n")
+if (is.null(summ$truth)) {
+  warning(summ_file, " predates the truth factor: every row is treated as truth = current")
+  summ$truth <- "current"
+}
+summ_all <- summ                           # every truth
+summ <- summ[summ$truth == "current", ]    # sections below: the original truth
 ```
 
 Columns, for each setting and method:
@@ -157,6 +163,21 @@ with `keep`. When coverage is exactly 1, the MCSE formula gives 0; report it as
 knitr::kable(summ[summ$rule == "AIC" & summ$K == 3 & summ$beta == 0.5,
                   c("n", "per_cell", "method", "keep", "n_int", "fail", "boundary",
                     "cov", "cov_all", "mcse_all", "width")], row.names = FALSE)
+```
+
+# Other truths
+
+`truth` sets which site effects are real: `current` (XZ and YZ), `no_xz`,
+`no_yz`, `neither`. Under the last three, selection can rightly drop a term,
+so they test whether selection ever beats the full model. Fair coverage
+(`cov_all`, with `mcse_all`) and median width, AIC, $K = 3$, $\beta = 0.5$.
+Differences between truths smaller than about two `mcse_all` are noise; at
+200 replications treat this table as indicative only.
+
+```{r truths-table}
+tt <- summ_all[summ_all$rule == "AIC" & summ_all$K == 3 & summ_all$beta == 0.5,
+               c("truth", "n", "per_cell", "method", "keep", "cov_all", "mcse_all", "width", "fail")]
+knitr::kable(tt, row.names = FALSE)
 ```
 
 # Plots

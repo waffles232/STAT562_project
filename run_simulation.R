@@ -22,8 +22,11 @@ sim_grid <- expand.grid(
   K    = c(3, 6),                    # number of sites: 12 or 24 cells
   rule = c("AIC", "BIC"),            # selection criterion
   eps  = 0.5,                        # share of people in half A
+  truth = TRUTHS,                    # which site effects are real (see true_probs)
   stringsAsFactors = FALSE
 )
+# truth varies slowest, so settings 1-80 are the original "current" grid with
+# their original setting numbers and seeds; the new truths are settings 81-320.
 sim_grid$setting <- seq_len(nrow(sim_grid))
 
 N_CORES <- max(1, detectCores() - 1)

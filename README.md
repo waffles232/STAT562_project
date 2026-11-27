@@ -31,7 +31,7 @@ Rscript render_report.R           # knits main.Rmd to main.html
 | File | Purpose |
 |---|---|
 | `R/pipeline_functions.R` | All model, selection, MLE-check and simulation functions |
-| `run_simulation.R` | Runs the 80-setting grid in parallel; saves to `results/` |
+| `run_simulation.R` | Runs the 320-setting grid (80 settings for each of 4 truths) in parallel; saves to `results/` |
 | `main.Rmd` | Report: checks on worked examples, results tables and plots |
 | `render_report.R` | Knits `main.Rmd`, locating pandoc if needed |
 | `results/summary_<reps>.csv` | Coverage, Monte Carlo SE, failure rates and widths per setting |
