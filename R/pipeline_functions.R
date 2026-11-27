@@ -174,9 +174,36 @@ xy_interval <- function(counts, cells, terms) {
   }, error = function(e) { out$status <- "error"; out$lo <- -Inf; out$hi <- Inf; out })
 }
 
+# ---- Mantel-Haenszel interval ------------------------------------------------------
+# Mantel-Haenszel common XY odds ratio across sites, on the log scale, with the
+# Robins-Breslow-Greenland variance and a 95% Wald interval. No model selection.
+# Same output shape as xy_interval(). In site k, with a = n(X yes, Y yes),
+# b = n(yes, no), c = n(no, yes), d = n(no, no): R_k = a d / n_k, S_k = b c / n_k.
+# A site with n_k < 2, or with a zero row or column, has R_k = S_k = 0 and adds
+# nothing. If sum(R_k) or sum(S_k) is 0 the log odds ratio is not estimable:
+# status "not_estimable", infinite interval (a miss in cov_all, as elsewhere).
+# Matches mantelhaen.test(exact = FALSE) estimate and conf.int.
+mh_interval <- function(counts, cells) {
+  out <- list(kept = TRUE, est = NA, se = NA, lo = -Inf, hi = Inf,
+              status = "not_estimable", heur_fail = NA)
+  m <- matrix(counts, nrow = 4)          # rows: (no,no), (yes,no), (no,yes), (yes,yes)
+  d <- m[1, ]; b <- m[2, ]; cc <- m[3, ]; a <- m[4, ]
+  nk <- a + b + cc + d
+  use <- nk >= 2
+  a <- a[use]; b <- b[use]; cc <- cc[use]; d <- d[use]; nk <- nk[use]
+  R <- a * d / nk; S <- b * cc / nk; P <- (a + d) / nk; Q <- (b + cc) / nk
+  sR <- sum(R); sS <- sum(S)
+  if (!length(nk) || sR == 0 || sS == 0) return(out)
+  v <- sum(P * R) / (2 * sR^2) + sum(P * S + Q * R) / (2 * sR * sS) + sum(Q * S) / (2 * sS^2)
+  out$est <- log(sR / sS); out$se <- sqrt(v); out$status <- "exists"
+  out$lo <- out$est - 1.96 * out$se; out$hi <- out$est + 1.96 * out$se
+  out
+}
+
 # ---- One replication -------------------------------------------------------------
 # s = one row of the settings grid (n, beta, K, rule, eps, truth, setting); r = replication.
-# Optional columns: keep_xy (TRUE = naive and split never drop XY; default FALSE)
+# Optional columns: keep_xy (TRUE = naive and split never drop XY; default FALSE),
+# mh (TRUE = also report the Mantel-Haenszel interval; default FALSE)
 # and seed_id (the setting number the seed is taken from; default setting).
 # A keep_xy = TRUE setting uses its keep_xy = FALSE twin's seed_id, so both see
 # the same tables and differ only in selection.
@@ -200,7 +227,9 @@ simulate_one <- function(s, r) {
 
   full  <- xy_interval(counts, cells, FULL_TERMS)
 
-  rows <- lapply(list(naive = naive, split = split, full = full), as.data.frame)
+  methods <- list(naive = naive, split = split, full = full)
+  if (isTRUE(s$mh)) methods$mh <- mh_interval(counts, cells)   # no RNG used: old draws unchanged
+  rows <- lapply(methods, as.data.frame)
   out  <- do.call(rbind, rows)
   out$method     <- names(rows)
   out$rep        <- r
@@ -239,7 +268,14 @@ summarise_results <- function(raw) {
       cov_all = cov_all, mcse_all = sqrt(cov_all * (1 - cov_all) / nrow(d)),
       cov_all_inf = mean(hit | (d$kept & !good)),
       width = if (nrow(ok)) median(ok$hi - ok$lo) else NA,
-      heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA
+      heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA,
+      # Estimate of beta, over the replications with a usable interval (the
+      # same ones as cov): bias = mean(est - beta), med_bias = median(est - beta),
+      # sd_est = spread of est, med_se = median reported SE.
+      bias     = if (nrow(ok)) mean(ok$est - d$beta[1]) else NA,
+      med_bias = if (nrow(ok)) median(ok$est - d$beta[1]) else NA,
+      sd_est   = if (nrow(ok) > 1) sd(ok$est) else NA,
+      med_se   = if (nrow(ok)) median(ok$se) else NA
     )
   }))
   summ <- summ[order(match(summ$truth, TRUTHS), summ$keep_xy, summ$rule, summ$K, summ$beta, summ$n, summ$method), ]
