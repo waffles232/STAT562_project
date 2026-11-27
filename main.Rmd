@@ -133,20 +133,30 @@ Columns, for each setting and method:
 * `n_int`: number of intervals reported
 * `fail`: share of reported intervals where $\beta$ was not estimable
 * `boundary`: share where the MLE did not exist but $\beta$ was estimable
-* `cov`: coverage among estimable intervals, with `mcse` $= \sqrt{\text{cov}(1-\text{cov})/K}$
+* `cov`: coverage among estimable intervals, with `mcse` $= \sqrt{\text{cov}(1-\text{cov})/m}$, $m$ = number of estimable intervals
 * `cov_inf`: coverage counting failures as infinite intervals that cover (flattering)
+* `cov_all`: fair coverage over all $R$ replications, with `mcse_all`
+  $= \sqrt{\text{cov\_all}(1-\text{cov\_all})/R}$. A dropped XY counts as the
+  answer $\beta = 0$, so it covers only when $\beta = 0$; a non-estimable
+  interval counts as a miss. This puts naive, split and full on the same
+  denominator. It scores selection and interval together: how often the
+  analyst's final answer about $\beta$ is right.
+* `cov_all_inf`: as `cov_all`, but non-estimable intervals count as covering
 * `width`: median width among estimable intervals
 * `heur_agree`: share where the rough rule ($|\hat\beta| > 10$ or SE > 5) agrees with `eMLEloglin`
 
-For $\beta = 0$, coverage is conditional on XY being kept, which usually means
+For $\beta = 0$, `cov` is conditional on XY being kept, which usually means
 the sample happened to show a spurious association, so low naive coverage there
-is expected. When coverage is exactly 1, the MCSE formula gives 0; report it as
+is expected. For $\beta > 0$ the same conditioning hides every wrong drop and
+flatters naive and split. `cov_all` scores every replication, so it has
+neither bias. When $\beta > 0$ it is limited by how often XY is kept, so read it
+with `keep`. When coverage is exactly 1, the MCSE formula gives 0; report it as
 "≥ 0.99" instead.
 
 ```{r key-table}
 knitr::kable(summ[summ$rule == "AIC" & summ$K == 3 & summ$beta == 0.5,
                   c("n", "per_cell", "method", "keep", "n_int", "fail", "boundary",
-                    "cov", "mcse", "width")], row.names = FALSE)
+                    "cov", "cov_all", "mcse_all", "width")], row.names = FALSE)
 ```
 
 # Plots
@@ -169,14 +179,16 @@ plot_measure <- function(measure, ylab, ylim, rule = "AIC", ref = NULL) {
       y <- dd[[measure]]
       lines(dd$per_cell, y, col = cols[m], lwd = 2, lty = if (k == 3) 1 else 2)
       points(dd$per_cell, y, col = cols[m], pch = 19, cex = 0.7)
-      if (measure == "cov") arrows(dd$per_cell, y - 2 * dd$mcse, dd$per_cell,
-                                   pmin(y + 2 * dd$mcse, 1),
+      se <- dd[[sub("^cov", "mcse", sub("_inf$", "", measure))]]
+      if (startsWith(measure, "cov") && !is.null(se))
+        arrows(dd$per_cell, y - 2 * se, dd$per_cell, pmin(y + 2 * se, 1),
                                    angle = 90, code = 3, length = 0.02, col = cols[m])
     }
     legend("bottomright", legend = names(cols), col = cols, lwd = 2, bty = "n", cex = 0.8)
   }
 }
 plot_measure("cov",   "coverage given XY kept", c(0.5, 1), ref = 0.95)
+plot_measure("cov_all", "fair coverage, all replications", c(0, 1), ref = 0.95)
 plot_measure("width", "median interval width",  c(0, 6))
 plot_measure("fail",  "share of intervals that failed", c(0, 0.4))
 ```
@@ -186,7 +198,8 @@ plot_measure("fail",  "share of intervals that failed", c(0, 0.4))
 ```{r copy-back}
 key <- summ[summ$rule == "AIC" & summ$beta %in% c(0, 0.5),
             c("K", "beta", "n", "per_cell", "method", "keep", "n_int", "fail",
-              "boundary", "cov", "mcse", "cov_inf", "width", "heur_agree")]
+              "boundary", "cov", "mcse", "cov_inf", "cov_all", "mcse_all",
+              "cov_all_inf", "width", "heur_agree")]
 print(key, row.names = FALSE)
 sessionInfo()
 ```

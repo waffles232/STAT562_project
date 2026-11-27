@@ -154,6 +154,15 @@ summarise_results <- function(raw) {
     ok      <- rep_int[rep_int$status %in% c("exists", "boundary_estimable"), ]
     covered <- ok$lo <= d$beta[1] & d$beta[1] <= ok$hi
     cov     <- if (nrow(ok)) mean(covered) else NA
+    # Fair coverage: scored on every replication, so all three methods share one
+    # denominator. When selection drops XY, the analyst's answer is beta = 0 (no
+    # association), which catches the truth only when beta really is 0. When beta
+    # is not estimable, no usable interval was reported: a miss in cov_all, and an
+    # infinite interval that covers in cov_all_inf.
+    good    <- d$kept & d$status %in% c("exists", "boundary_estimable")   # NA status -> not good
+    hit     <- ifelse(!d$kept, d$beta[1] == 0,
+                      ifelse(good, (d$lo <= d$beta[1] & d$beta[1] <= d$hi) %in% TRUE, FALSE))
+    cov_all <- mean(hit)
     data.frame(
       setting = d$setting[1], method = d$method[1], n = d$n[1], K = d$K[1],
       per_cell = round(d$n[1] / (4 * d$K[1]), 1), beta = d$beta[1], rule = d$rule[1],
@@ -162,6 +171,8 @@ summarise_results <- function(raw) {
       boundary = if (nrow(rep_int)) mean(rep_int$status == "boundary_estimable") else NA,
       cov = cov, mcse = if (nrow(ok)) sqrt(cov * (1 - cov) / nrow(ok)) else NA,
       cov_inf = if (nrow(rep_int)) (sum(covered) + sum(!rep_int$status %in% c("exists", "boundary_estimable"))) / nrow(rep_int) else NA,
+      cov_all = cov_all, mcse_all = sqrt(cov_all * (1 - cov_all) / nrow(d)),
+      cov_all_inf = mean(hit | (d$kept & !good)),
       width = if (nrow(ok)) median(ok$hi - ok$lo) else NA,
       heur_agree = if (nrow(rep_int)) mean(rep_int$heur_fail == (rep_int$status == "not_estimable"), na.rm = TRUE) else NA
     )
