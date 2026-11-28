@@ -12,3 +12,7 @@ main.html
 
 # Large raw simulation results (regenerate with run_simulation.R)
 results/raw_*.rds
+
+# Many-sites run: per-setting parts (merged into raw_manysites_*.rds) and logs
+results/manysites_parts_*/
+results/*.log
