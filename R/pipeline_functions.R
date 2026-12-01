@@ -26,8 +26,14 @@ make_cells <- function(K) {
 # truth sets which site effects are real, so that selection has something it
 # can rightly drop: "current" (XZ and YZ real), "no_xz", "no_yz", "neither".
 TRUTHS <- c("current", "no_xz", "no_yz", "neither")
-true_probs <- function(beta, K, truth = "current") {
-  stopifnot(truth %in% TRUTHS)
+# "xyz" (not in TRUTHS, so the old grids are unchanged): XZ and YZ real, plus a
+# three-way term, so the XY log odds ratio differs by site: site k has
+# beta + het * d_k with d = (+1, -1, 0) repeating. For K a multiple of 3 the
+# d_k sum to zero, so beta is the plain mean of the site log odds ratios.
+# No fitted model below contains XYZ, so under this truth every model is wrong.
+ALL_TRUTHS <- c(TRUTHS, "xyz")
+true_probs <- function(beta, K, truth = "current", het = 0) {
+  stopifnot(truth %in% ALL_TRUTHS)
   cells <- make_cells(K)
   x <- cells$X == "yes"; y <- cells$Y == "yes"; k <- as.integer(cells$Z)
   z_main <- rep_len(c(0,  0.4, -0.1), K)[k]
@@ -35,8 +41,27 @@ true_probs <- function(beta, K, truth = "current") {
   yz     <- rep_len(c(0,  0.0,  0.6), K)[k]
   if (truth %in% c("no_xz", "neither")) xz <- 0 * xz
   if (truth %in% c("no_yz", "neither")) yz <- 0 * yz
-  eta <- -0.2 * x - 0.3 * y + z_main + beta * x * y + xz * x + yz * y
+  xyz    <- if (truth == "xyz") het * rep_len(c(1, -1, 0), K)[k] else 0 * k
+  eta <- -0.2 * x - 0.3 * y + z_main + beta * x * y + xz * x + yz * y + xyz * x * y
   exp(eta) / sum(exp(eta))
+}
+
+# Site-average interval: the mean of the K site log odds ratios, each from its
+# own 2 x 2 table (the saturated model), with a Wald interval. Its target is
+# the mean site log OR, which is beta under every truth here, with or without
+# XYZ. Not estimable if any site has a zero cell (no continuity correction).
+# Same output shape as xy_interval(). No RNG used.
+sat_interval <- function(counts, K) {
+  out <- list(kept = TRUE, est = NA, se = NA, lo = -Inf, hi = Inf,
+              status = "not_estimable", heur_fail = NA)
+  m <- matrix(counts, nrow = 4)          # rows: (no,no) (yes,no) (no,yes) (yes,yes)
+  if (any(m == 0)) return(out)
+  lor <- log(m[4, ] * m[1, ] / (m[2, ] * m[3, ]))
+  v   <- colSums(1 / m)
+  out$est <- mean(lor); out$se <- sqrt(sum(v)) / K
+  out$lo <- out$est - 1.96 * out$se; out$hi <- out$est + 1.96 * out$se
+  out$status <- "exists"
+  out
 }
 
 # ---- Model fitting ------------------------------------------------------------
@@ -269,7 +294,7 @@ simulate_one <- function(s, r) {
   set.seed(SEED * 1e6 + seed_id * 1e4 + r)
   rm(list = ls(.fit_cache), envir = .fit_cache)     # fits are cached per table
   cells  <- make_cells(s$K)
-  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth)))
+  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth, if (is.null(s$het)) 0 else s$het)))
 
   sel   <- select_back(counts, cells, s$rule, keep)
   naive <- xy_interval(counts, cells, sel$terms)
@@ -285,6 +310,7 @@ simulate_one <- function(s, r) {
 
   methods <- list(naive = naive, split = split, full = full)
   if (isTRUE(s$mh)) methods$mh <- mh_interval(counts, cells)   # no RNG used: old draws unchanged
+  if (isTRUE(s$sat)) methods$sat <- sat_interval(counts, s$K)  # no RNG used
   rows <- lapply(methods, as.data.frame)
   out  <- do.call(rbind, rows)
   out$method     <- names(rows)

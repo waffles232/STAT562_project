@@ -117,18 +117,35 @@ c(sparse       = check_mle(sparse, cells3, full_formula)$status,        # not_es
 
 # Simulation results
 
-This section reads the saved results. It uses the full run
-(`results/summary_2000.csv`) if it exists, otherwise the quick run.
+This section reads the saved results. **Main comparison: XY is always kept**
+(`keep_xy = TRUE`). $\beta$ is the target, so selection chooses only the site
+terms XZ and YZ (Lecture 16: fit the effect of interest plus the confounders
+you need). These rows come from the many-sites run
+(`results/summary_manysites_1000.csv`, 1,000 replications), restricted to the
+original grid ($K = 3, 6$; $n \le 500$). The original setup, where selection
+may drop XY, is kept as `summ_drop` and shown in its own section below. If the
+many-sites file is missing, the original run is used and XY may drop.
 
 ```{r read-results}
-summ_file <- if (file.exists("results/summary_2000.csv")) "results/summary_2000.csv" else "results/summary_200.csv"
-if (!file.exists(summ_file)) stop("No results yet: run `Rscript run_simulation.R` first.")
-summ <- read.csv(summ_file)
-cat("Using", summ_file, "with", summ$R[1], "replications per setting\n")
-if (is.null(summ$truth)) {
-  warning(summ_file, " predates the truth factor: every row is treated as truth = current")
-  summ$truth <- "current"
+ms_file <- "results/summary_manysites_1000.csv"
+if (file.exists(ms_file)) {
+  ms <- read.csv(ms_file)
+  ms <- ms[ms$K %in% c(3, 6) & ms$n <= 500 & ms$method != "mh", ]
+  summ_file <- ms_file
+  summ      <- ms[ms$keep_xy, ]            # main: XY always kept
+  summ_drop <- ms[!ms$keep_xy, ]           # original setup: XY may drop
+} else {
+  summ_file <- if (file.exists("results/summary_2000.csv")) "results/summary_2000.csv" else "results/summary_200.csv"
+  if (!file.exists(summ_file)) stop("No results yet: run `Rscript run_simulation.R` first.")
+  summ <- read.csv(summ_file)
+  if (is.null(summ$truth)) {
+    warning(summ_file, " predates the truth factor: every row is treated as truth = current")
+    summ$truth <- "current"
+  }
+  summ_drop <- summ
+  warning("many-sites results missing: the main tables let XY drop")
 }
+cat("Using", summ_file, "with", summ$R[1], "replications per setting\n")
 summ_all <- summ                           # every truth
 summ <- summ[summ$truth == "current", ]    # sections below: the original truth
 ```
@@ -171,13 +188,26 @@ knitr::kable(summ[summ$rule == "AIC" & summ$K == 3 & summ$beta == 0.5,
 `no_yz`, `neither`. Under the last three, selection can rightly drop a term,
 so they test whether selection ever beats the full model. Fair coverage
 (`cov_all`, with `mcse_all`) and median width, AIC, $K = 3$, $\beta = 0.5$.
-Differences between truths smaller than about two `mcse_all` are noise; at
-200 replications treat this table as indicative only.
+Differences between truths smaller than about two `mcse_all` are noise.
 
 ```{r truths-table}
 tt <- summ_all[summ_all$rule == "AIC" & summ_all$K == 3 & summ_all$beta == 0.5,
                c("truth", "n", "per_cell", "method", "keep", "cov_all", "mcse_all", "width", "fail")]
 knitr::kable(tt, row.names = FALSE)
+```
+
+# When selection may drop XY
+
+The original setup let selection drop XY. Then naive and split often report
+"no association" when $\beta \ne 0$, and fair coverage falls far below 95%.
+This is a design error (dropping the target), not a property of splitting.
+Same settings and tables as above, AIC, $K = 3$, $\beta = 0.5$.
+
+```{r drop-table}
+dd <- summ_drop[summ_drop$truth == "current" & summ_drop$rule == "AIC" &
+                summ_drop$K == 3 & summ_drop$beta == 0.5,
+                c("n", "per_cell", "method", "keep", "cov", "cov_all", "mcse_all", "width")]
+knitr::kable(dd, row.names = FALSE)
 ```
 
 # Plots
