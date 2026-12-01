@@ -31,8 +31,14 @@ TRUTHS <- c("current", "no_xz", "no_yz", "neither")
 # beta + het * d_k with d = (+1, -1, 0) repeating. For K a multiple of 3 the
 # d_k sum to zero, so beta is the plain mean of the site log odds ratios.
 # No fitted model below contains XYZ, so under this truth every model is wrong.
-ALL_TRUTHS <- c(TRUTHS, "xyz")
-true_probs <- function(beta, K, truth = "current", het = 0) {
+# "weak_conf" (also not in TRUTHS): a weak confounder. XZ is strong
+# (1.5 * (0, 1, -1)) and YZ is weak (yz_w * (0, 1, -1)), with the same sign
+# pattern, so dropping YZ pools over a real confounder and biases beta upward.
+# A weak YZ is hard to detect, so selection drops it often: the case where
+# post-selection inference should undercover even with XY kept (Leeb and
+# Potscher 2005). No XYZ term, so the full model holds the truth.
+ALL_TRUTHS <- c(TRUTHS, "xyz", "weak_conf")
+true_probs <- function(beta, K, truth = "current", het = 0, yz_w = 0.4) {
   stopifnot(truth %in% ALL_TRUTHS)
   cells <- make_cells(K)
   x <- cells$X == "yes"; y <- cells$Y == "yes"; k <- as.integer(cells$Z)
@@ -41,6 +47,10 @@ true_probs <- function(beta, K, truth = "current", het = 0) {
   yz     <- rep_len(c(0,  0.0,  0.6), K)[k]
   if (truth %in% c("no_xz", "neither")) xz <- 0 * xz
   if (truth %in% c("no_yz", "neither")) yz <- 0 * yz
+  if (truth == "weak_conf") {
+    xz <- 1.5  * rep_len(c(0, 1, -1), K)[k]
+    yz <- yz_w * rep_len(c(0, 1, -1), K)[k]
+  }
   xyz    <- if (truth == "xyz") het * rep_len(c(1, -1, 0), K)[k] else 0 * k
   eta <- -0.2 * x - 0.3 * y + z_main + beta * x * y + xz * x + yz * y + xyz * x * y
   exp(eta) / sum(exp(eta))
@@ -294,7 +304,8 @@ simulate_one <- function(s, r) {
   set.seed(SEED * 1e6 + seed_id * 1e4 + r)
   rm(list = ls(.fit_cache), envir = .fit_cache)     # fits are cached per table
   cells  <- make_cells(s$K)
-  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth, if (is.null(s$het)) 0 else s$het)))
+  counts <- as.vector(rmultinom(1, s$n, true_probs(s$beta, s$K, s$truth, if (is.null(s$het)) 0 else s$het,
+                                             if (is.null(s$yz_w)) 0.4 else s$yz_w)))
 
   sel   <- select_back(counts, cells, s$rule, keep)
   naive <- xy_interval(counts, cells, sel$terms)
@@ -317,6 +328,10 @@ simulate_one <- function(s, r) {
   out$rep        <- r
   out$setting    <- s$setting
   out$zero_cells <- sum(counts == 0)
+  # Did the method's model keep YZ? (naive, split: as selected; full: always;
+  # mh, sat: not a loglinear model). No RNG used.
+  out$yz_kept    <- c(naive = "Y:Z" %in% sel$terms, split = "Y:Z" %in% selA$terms,
+                      full = TRUE, mh = NA, sat = NA)[names(rows)]
   out
 }
 
