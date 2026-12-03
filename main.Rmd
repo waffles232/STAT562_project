@@ -51,14 +51,26 @@ probabilities from the homogeneous-association model
 
 $$\log \mu_{ijk} = \lambda + \lambda^X_i + \lambda^Y_j + \lambda^Z_k + \lambda^{XY}_{ij} + \lambda^{XZ}_{ik} + \lambda^{YZ}_{jk},$$
 
-with $\lambda^{XY}_{\text{yes,yes}} = \beta$. Check: the log odds ratio in every
-site should equal $\beta = 0.5$.
+with $\lambda^{XY}_{\text{yes,yes}} = \beta$. Three scenarios set which nuisance
+terms are truly non-zero:
+
+| Scenario | True model | What selection can do |
+|---|---|---|
+| A | $(XY, XZ, YZ)$: smoking and disease both vary by site | Only hurt coverage, by dropping a real term |
+| B | $(XY, XZ)$: disease does not vary by site ($\lambda^{YZ} = 0$) | Help, by correctly dropping YZ |
+| C | $(XY, Z)$: neither varies by site ($\lambda^{XZ} = \lambda^{YZ} = 0$) | Help most, by dropping both and collapsing the table |
+
+In scenario A the full model is the true model, so it is correctly specified by
+design. In B and C it is still valid but estimates terms that are truly zero.
+Check: in every scenario the log odds ratio in every site should equal $\beta = 0.5$.
 
 ```{r true-model}
-p <- true_probs(0.5, 3)
-sapply(1:3, function(k) {
-  q <- p[(4 * k - 3):(4 * k)]               # (no,no), (yes,no), (no,yes), (yes,yes)
-  log(q[4] * q[1] / (q[2] * q[3]))
+sapply(SCENARIOS, function(sc) {
+  p <- true_probs(0.5, 3, sc)
+  sapply(1:3, function(k) {
+    q <- p[(4 * k - 3):(4 * k)]             # (no,no), (yes,no), (no,yes), (yes,yes)
+    log(q[4] * q[1] / (q[2] * q[3]))
+  })
 })
 ```
 
@@ -123,8 +135,11 @@ This section reads the saved results. It uses the full run
 ```{r read-results}
 summ_file <- if (file.exists("results/summary_2000.csv")) "results/summary_2000.csv" else "results/summary_200.csv"
 if (!file.exists(summ_file)) stop("No results yet: run `Rscript run_simulation.R` first.")
-summ <- read.csv(summ_file)
-cat("Using", summ_file, "with", summ$R[1], "replications per setting\n")
+all_summ <- read.csv(summ_file)
+if (is.null(all_summ$scenario)) all_summ$scenario <- "A"
+cat("Using", summ_file, "with", all_summ$R[1], "replications per setting\n")
+# The sections up to "Scenarios" use the original grid: scenario A, K = 3 or 6
+summ <- all_summ[all_summ$scenario == "A" & all_summ$K %in% c(3, 6), ]
 ```
 
 Columns, for each setting and method:
@@ -133,7 +148,7 @@ Columns, for each setting and method:
 * `n_int`: number of intervals reported
 * `fail`: share of reported intervals where $\beta$ was not estimable
 * `boundary`: share where the MLE did not exist but $\beta$ was estimable
-* `cov`: coverage among estimable intervals, with `mcse` $= \sqrt{\text{cov}(1-\text{cov})/K}$
+* `cov`: coverage among estimable intervals, with `mcse` $= \sqrt{\text{cov}(1-\text{cov})/m}$, where $m$ is the number of estimable intervals
 * `cov_inf`: coverage counting failures as infinite intervals that cover (flattering)
 * `width`: median width among estimable intervals
 * `heur_agree`: share where the rough rule ($|\hat\beta| > 10$ or SE > 5) agrees with `eMLEloglin`
@@ -179,6 +194,66 @@ plot_measure <- function(measure, ylab, ylim, rule = "AIC", ref = NULL) {
 plot_measure("cov",   "coverage given XY kept", c(0.5, 1), ref = 0.95)
 plot_measure("width", "median interval width",  c(0, 6))
 plot_measure("fail",  "share of intervals that failed", c(0, 0.4))
+```
+
+# Scenarios: when selection can help
+
+The sections above use scenario A, where the full model is the true model. Here
+the true model varies (A, B, C) and the number of sites goes up to $K = 12$
+(48 cells), where the full model carries the most nuisance parameters.
+Width is shown relative to the full-model interval in the same setting, so
+values below 1 mean selection gave a narrower interval than not selecting.
+
+```{r scenario-data}
+has_scen <- length(unique(all_summ$scenario)) > 1
+if (!has_scen) cat("These results only contain scenario A: rerun run_simulation.R to add B and C.\n")
+full_w <- all_summ[all_summ$method == "full", c("setting", "width")]
+names(full_w)[2] <- "full_width"
+all_summ <- merge(all_summ, full_w, by = "setting")
+all_summ$rel_width <- all_summ$width / all_summ$full_width
+```
+
+Coverage, relative width and failure rate for AIC selection with $\beta = 0.5$.
+Columns are scenarios; solid, dashed and dotted lines are $K = 3, 6, 12$.
+
+```{r scenario-plots, fig.height = 10, eval = has_scen}
+plot_scen <- function(beta, rule = "AIC") {
+  rows <- list(list(m = "cov", lab = "coverage given XY kept", lim = c(0.5, 1), ref = 0.95),
+               list(m = "rel_width", lab = "width / full-model width", lim = c(0.6, 1.6), ref = 1),
+               list(m = "fail", lab = "share of intervals that failed", lim = c(0, 0.25), ref = NULL))
+  par(mfrow = c(3, 3), mar = c(4, 4, 2.5, 1))
+  for (r in rows) for (sc in SCENARIOS) {
+    d <- all_summ[all_summ$scenario == sc & all_summ$rule == rule & all_summ$beta == beta, ]
+    plot(NA, xlim = range(all_summ$per_cell), ylim = r$lim, log = "x",
+         xlab = "people per cell (log scale)", ylab = r$lab,
+         main = paste0("Scenario ", sc, ", beta = ", beta))
+    if (!is.null(r$ref)) abline(h = r$ref, lty = 3, col = "grey40")
+    for (m in names(cols)) for (k in sort(unique(d$K))) {
+      dd <- d[d$method == m & d$K == k, ]; dd <- dd[order(dd$per_cell), ]
+      lines(dd$per_cell, dd[[r$m]], col = cols[m], lwd = 2, lty = match(k, c(3, 6, 12)))
+      points(dd$per_cell, dd[[r$m]], col = cols[m], pch = 19, cex = 0.6)
+    }
+    legend("bottomright", legend = names(cols), col = cols, lwd = 2, bty = "n", cex = 0.8)
+    if (r$m == "fail") legend("topright", legend = paste("K =", c(3, 6, 12)), lty = 1:3,
+                              lwd = 2, bty = "n", cex = 0.8)
+  }
+}
+plot_scen(0.5)
+```
+
+The same with no true association ($\beta = 0$):
+
+```{r scenario-plots-0, fig.height = 10, eval = has_scen}
+plot_scen(0)
+```
+
+Key numbers for $K = 12$, AIC, $\beta = 0.5$:
+
+```{r scenario-table, eval = has_scen}
+tab <- all_summ[all_summ$K == 12 & all_summ$rule == "AIC" & all_summ$beta == 0.5,
+                c("scenario", "n", "per_cell", "method", "keep", "fail",
+                  "cov", "mcse", "width", "rel_width")]
+knitr::kable(tab[order(tab$scenario, tab$n, tab$method), ], row.names = FALSE, digits = 3)
 ```
 
 # Results to copy back

@@ -22,16 +22,34 @@ install.packages(
 From a terminal in this folder:
 
 ```
-Rscript run_simulation.R          # quick check: 200 replications per setting
-Rscript run_simulation.R full     # full study: 2,000 replications per setting
-Rscript render_report.R           # knits main.Rmd to main.html
+Rscript run_simulation.R             # quick check: 200 replications per setting
+Rscript run_simulation.R full        # full study: 2,000 replications per setting
+Rscript run_simulation.R full fresh  # rerun every setting, ignoring saved ones
+Rscript render_report.R              # knits main.Rmd to main.html
 ```
+
+Each setting is saved to `results/settings_<reps>/` as soon as it finishes. An
+interrupted run resumes where it stopped, and settings added to the grid are
+the only ones run.
+
+## The grid
+360 settings: n = 30, 60, 120, 250, 500; true log odds ratio β = 0, 0.3, 0.5, 0.7;
+K = 3, 6 or 12 sites; AIC or BIC selection; and three true models:
+
+| Scenario | True model | What selection can do |
+|---|---|---|
+| A | (XY, XZ, YZ) | Only hurt coverage, by dropping a real term |
+| B | (XY, XZ), YZ = 0 | Help, by correctly dropping YZ |
+| C | (XY, Z), XZ = YZ = 0 | Help most, by dropping both |
+
+Settings 1–80 are the original grid (scenario A, K = 3 or 6); later settings are
+appended after them, so the original results never change.
 
 ## Files
 | File | Purpose |
 |---|---|
 | `R/pipeline_functions.R` | All model, selection, MLE-check and simulation functions |
-| `run_simulation.R` | Runs the 80-setting grid in parallel; saves to `results/` |
+| `run_simulation.R` | Runs the grid in parallel; saves to `results/` |
 | `main.Rmd` | Report: checks on worked examples, results tables and plots |
 | `render_report.R` | Knits `main.Rmd`, locating pandoc if needed |
 | `results/summary_<reps>.csv` | Coverage, Monte Carlo SE, failure rates and widths per setting |
