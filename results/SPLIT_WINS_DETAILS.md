@@ -9,7 +9,7 @@ Which "full" each count uses:
 - S4: full = exposure picked on all data, full model on all data. Same selective claim.
 - S5: full = cut picked on all data, full model on all data. Same selective claim.
 - S3: full = common-β homogeneous model, no pick. No selective claim; a different target.
-- S7, S8: full = full model, no selection.
+- S7, S8, S9: full = full model, no selection.
 
 ## Per scenario
 
@@ -29,14 +29,29 @@ Which "full" each count uses:
 
 **S8 · Larger model space (48 settings).** Under the brief's truth (YZ 0) selection cannot bias β: the XY odds ratio is collapsible over all 32 candidate models (pilot, `run_s8.R`). All three are fine: consistent with 95% in 23 (naive), 22 (split) and 24 (full) of 24. In the added YZ 0.4 arm, naive is consistent in only 11 of 24 (lowest 90.3%), split in 21, full in 22. Split wins in 2 of 48, both marginal (YZ 0.4, β 0, K 3, AIC): n 120 naive 92.4, full 93.2, split 94.7; n 250 naive 93.1, full 93.4, split 94.4. Split's coverage gain over naive comes from width, not repair: in the worst naive cell (BIC K 6 n 500 β 0) split's bias is 0.108 vs naive 0.105.
 
-**S9 · Fifty sites.** Still running (1,000 reps, 384 settings). No numbers.
+**S9 · Fifty sites (384 settings, 1,000 reps; 0 errored replications; 323.6 min).** No filter. Methods: naive (select and fit on all data), split, full (homogeneous model on all data, no selection) and mh (Mantel-Haenszel). Each setting has keep_xy twins: XY kept (TRUE) or free to drop (FALSE); full and mh are identical in the twins, so they are counted over 192 unique cells.
+- The full model's failure holds up. Mean full coverage by n (32 cells each), now vs the earlier 150-rep run: n 60 94.1 vs 93.8; n 120 90.1 vs 90.2; n 250 91.7 vs 92.5; n 500 92.9 vs 93.3; n 1000 94.1 vs 93.6. Mean bias at n 250: +0.090 now vs +0.089 before. Full is clearly low in 102 of 192 cells: 9 of 32 at n 60, 32 of 32 at n 120, 29 at n 250, 23 at n 500, 9 at n 1000. At n 250 bias grows with β (mean +0.001, +0.075, +0.117, +0.167 at β 0, 0.3, 0.5, 0.7) and coverage falls (92.6, 92.9, 91.3, 90.1%).
+- Split beats full (split consistent, full clearly low) in 195 of 384 settings: 99 with XY free to drop, 96 with XY kept. Split beats naive and full together in 55: 50 with XY free to drop, 5 with XY kept, because with XY kept naive is mostly fine (consistent in 175 of 192, vs 83 of 192 when XY may drop). 6 of the 55 wins rest on fewer than 50 split intervals. Split is clearly low in 15 of 384 (5 XY free, 10 XY kept).
+- Width: split is narrower than full at small n (median ratio 0.67 at n 30, 0.71 at n 60, 0.94 at n 120) and wider at large n (1.14 at n 250, 1.26 at n 500, 1.33 at n 1000). On sparse 50-site tables half B often fits a smaller model, as the brief predicted.
+- Clearest cell ("neither", β 0.3, n 120, AIC, XY free): naive 82.3 ± 4.5, full 90.6 ± 1.8, split 94.9 ± 3.0 (216 intervals), mh 95.6 ± 1.3. A cell with XY kept ("no_yz", β 0.5, n 250, AIC): naive 93.1 ± 1.6, full 89.0 ± 2.0, split 93.7 ± 1.5, mh 93.3 ± 1.6.
+- Split's 55 wins over both are almost all conditional: in 49 of 55 split reports in under 50% of replications, and split's `cov_all` is at least full's in only 28 of 55. In the clearest cell split reports in 21.6% of replications; `cov_all` is 20.5% for split, 24.2% for naive, 90.6% for full.
+- With XY kept, split always reports (report rate 1). There split beats full in 96 of 192 cells, and in 91 of those naive is also consistent with 95%: split matches naive. Naive alone beats full in 91 of 192. Example ("no_yz", β 0.5, n 250, AIC): split 93.7 ± 1.5, naive 93.1 ± 1.6 (just below the 2-MCSE band), full 89.0 ± 2.0.
+- The Mantel-Haenszel interval fixes the sparse-site failure without halving the data.
+- The Mantel-Haenszel interval is consistent with 95% in 189 of 192 cells (93.1–100%): on many sparse sites it is the reference that works, with no splitting.
+- Caution: at n 30 full fails to fit in up to 65.4% of replications (split up to 11.0%); coverage there is among the fits that exist, so it is not comparable with larger n.
+
+## Both scores at the clearest cell
+
+`cov_all` (every replication; a non-report is the claim β = 0), naive / full / split: S1 94.5 / 94.8 / 99.2; S2 95.7 / 94.1 / 99.3; S3 75.8 / 95.0 / 95.3; S4 69.9 / 73.9 / 95.2; S5 52.7 / 88.6 / 95.0; S6 94.1 / 94.8 / 99.2; S7 78.6 / 94.8 / 81.6; S8 91.3 / 94.0 / 94.5; S9 24.2 / 90.6 / 20.5. In these filter cells (S1, S2, S6, all β 0) every method has `cov_all` near or above 95%, because a non-report is a correct claim there; split's high `cov_all` comes from reporting rarely. A filtered win is a claim about the reported intervals only.
 
 ## Cautions in full
 
-- S9 moved from second to last in the queue: its timing test showed about six hours, more than all others together.
-- S2, S8, S9 use 1,000 reps for time; the others 2,000. All eight finished runs had 0 errored replications.
+- S9 moved from second to last in the queue: it took 323.6 min, more than all others together.
+- S2, S8, S9 use 1,000 reps for time; the others 2,000. All nine runs had 0 errored replications.
 - The win rule applies a 2-MCSE band per cell with no multiplicity correction, so a few wins and fails are expected by chance.
-- Filter scenarios report few intervals in many cells; MCSE can exceed 5 points per side there.
+- Filter scenarios report few intervals in many cells (S1 as few as 23, S2 as few as 10); MCSE can exceed 5 points per side there.
+- S2: the unfiltered `full_all` undercovers clearly in 37 of 120 cells (lowest 90.1%).
+- S9: at n 30 full fails to fit in up to 65.4% of replications.
 
 ## Deviations and additions in full
 

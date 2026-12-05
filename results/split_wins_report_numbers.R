@@ -42,8 +42,8 @@ tally <- function(tag, w, by = NULL) {
   cat(sprintf("\n== %s: %d settings; split wins %d; all fine %d; split clearly below %d\n",
               tag, nrow(w), sum(w$win), sum(w$allok), sum(w$splitfail)))
   if (!is.null(by)) {
-    x <- cbind(w[, by, drop = FALSE], n = 1, win = w$win, allok = w$allok, splitfail = w$splitfail)
-    print(aggregate(x[, c("n", "win", "allok", "splitfail")], by = x[, by, drop = FALSE], FUN = sum), row.names = FALSE)
+    x <- cbind(w[, by, drop = FALSE], cells = 1, win = w$win, allok = w$allok, splitfail = w$splitfail)
+    print(aggregate(x[, c("cells", "win", "allok", "splitfail")], by = x[, by, drop = FALSE], FUN = sum), row.names = FALSE)
   }
 }
 fm <- c("naive", "full", "split", "full_all")
@@ -171,3 +171,70 @@ cat("S8 split beats naive and full:", sum(w8v$win), "of", nrow(w8v), "\n")
 print(w8v[w8v$win, c(k8, "cov.naive", "cov_mcse.naive", "cov.full", "cov_mcse.full", "cov.split", "cov_mcse.split")], row.names = FALSE)
 cat("S4 naive_bic below naive (AIC) in", sum(w4$cov.naive_bic < w4$cov.naive), "of", nrow(w4), "\n")
 cat("S5 naive_bic below naive (AIC) in", sum(w5$cov.naive_bic < w5$cov.naive), "of", nrow(w5), "\n")
+
+## ---- S9: fifty sites (no filter; methods naive, split, full, mh) ----
+# full = homogeneous (XY, XZ, YZ) model on all data, no selection; identical in
+# the keep_xy FALSE / TRUE twins (same seed). naive / split: XY may drop when
+# keep_xy = FALSE (cov = among reported intervals).
+s9 <- rd("summary_s9_1000.csv")
+cat("\nS9 reps:", unique(s9$n_rep), " errors:", sum(s9$n_error), " settings:", length(unique(s9$setting)), "\n")
+k9 <- c("setting", "n", "beta", "rule", "truth", "keep_xy")
+w9 <- verdict(wide(s9, k9, c("naive", "full", "split", "mh")))
+w9$full_low <- below(w9$cov.full, w9$cov_mcse.full); w9$split_ok <- ok(w9$cov.split, w9$cov_mcse.split)
+w9$split_beats_full <- w9$split_ok & w9$full_low
+tally("S9", w9, c("keep_xy", "n"))
+cat("S9 split beats full (any naive):\n"); print(aggregate(cbind(cells = 1, sbf = w9$split_beats_full, full_low = w9$full_low, split_low = w9$splitfail) ~ keep_xy + n, data = w9, FUN = sum), row.names = FALSE)
+cat("S9 full fail_rate by n (max):\n"); print(aggregate(fail_rate ~ n, s9[s9$method == "full", ], max), row.names = FALSE)
+cat("S9 split fail_rate by n (max):\n"); print(aggregate(fail_rate ~ n, s9[s9$method == "split", ], max), row.names = FALSE)
+cat("S9 min cov_n by method and n:\n"); print(aggregate(cov_n ~ method + n, s9, min), row.names = FALSE)
+f9 <- w9[w9$keep_xy == FALSE, ]
+cat("S9 full by n (32 cells each, twins identical): mean cov, range, n clearly low, mean bias, range bias\n")
+for (nn in sort(unique(f9$n))) { x <- f9[f9$n == nn, ]
+  cat(nn, sprintf("%.1f", 100 * mean(x$cov.full)), sprintf("%.1f-%.1f", 100 * min(x$cov.full), 100 * max(x$cov.full)), sum(x$full_low),
+      sprintf("%.3f", mean(x$bias.full)), sprintf("%.3f..%.3f", min(x$bias.full), max(x$bias.full)), "\n") }
+# Earlier run: run_manysites.R, K = 50 rows (R = 150)
+ms <- rd("summary_manysites_1000.csv"); ms <- ms[ms$K == 50 & ms$method == "full" & ms$keep_xy == FALSE, ]
+cat("Earlier many-sites (R =", unique(ms$R), ") full by n: mean cov, range, mean bias\n")
+for (nn in sort(unique(ms$n))) { x <- ms[ms$n == nn, ]
+  cat(nn, sprintf("%.1f", 100 * mean(x$cov)), sprintf("%.1f-%.1f", 100 * min(x$cov), 100 * max(x$cov)), sprintf("%.3f", mean(x$bias)), "\n") }
+cat("S9 full at n=250 by beta: mean cov, mean bias\n"); print(aggregate(cbind(cov = 100 * cov.full, bias = bias.full) ~ beta, f9[f9$n == 250, ], mean), row.names = FALSE)
+cat("Earlier full at n=250 by beta:\n"); print(aggregate(cbind(cov = 100 * cov, bias = bias) ~ beta, ms[ms$n == 250, ], mean), row.names = FALSE)
+cat("S9 naive and split by keep_xy at n=250: ok counts\n")
+for (kx in c(FALSE, TRUE)) { x <- w9[w9$keep_xy == kx & w9$n == 250, ]
+  cat("keep_xy", kx, ": naive ok", sum(ok(x$cov.naive, x$cov_mcse.naive)), " split ok", sum(x$split_ok), " full ok", sum(ok(x$cov.full, x$cov_mcse.full)), " of", nrow(x),
+      "; split width / full median", round(median(x$med_width.split / x$med_width.full), 2), "\n") }
+cat("S9 split beats full (split ok, full clearly low):", sum(w9$split_beats_full), "of 384; keep_xy FALSE", sum(w9$split_beats_full[!w9$keep_xy]), " TRUE", sum(w9$split_beats_full[w9$keep_xy]), "\n")
+cat("S9 wins: keep_xy FALSE", sum(w9$win[!w9$keep_xy]), " TRUE", sum(w9$win[w9$keep_xy]), "; wins with split cov_n < 50:", sum(w9$win & w9$cov_n.split < 50), "\n")
+cat("S9 full clearly low:", sum(w9$full_low[!w9$keep_xy]), "of 192 unique cells\n")
+cat("S9 mh ok:", sum(ok(w9$cov.mh, w9$cov_mcse.mh)[!w9$keep_xy]), "of 192; mh range", range(100 * w9$cov.mh), "\n")
+cat("S9 naive ok by keep_xy (all n): FALSE", sum(ok(w9$cov.naive, w9$cov_mcse.naive)[!w9$keep_xy]), " TRUE", sum(ok(w9$cov.naive, w9$cov_mcse.naive)[w9$keep_xy]), "of 192\n")
+cat("S9 wins, largest split N first:\n")
+x <- w9[w9$win, ]; x <- x[order(-x$cov_n.split), ]
+print(head(x[, c(k9, "cov.naive", "cov.full", "cov.split", "cov_n.split", "cov_n.naive")], 15), row.names = FALSE)
+cat("S9 split width / full width, wins: range", range(round(x$med_width.split / x$med_width.full, 2)), "\n")
+row_out("S9 table cell", w9[w9$setting == 15153, ], c("naive", "full", "split", "mh"))
+row_out("S9 keep_xy TRUE example", w9[w9$setting == 15304, ], c("naive", "full", "split", "mh"))
+cat("S9 split clearly low:", sum(w9$splitfail), "of 384; keep_xy FALSE", sum(w9$splitfail[!w9$keep_xy]), " TRUE", sum(w9$splitfail[w9$keep_xy]), "\n")
+cat("S9 split width / full width, all cells, by n (median):\n"); print(aggregate(r ~ n, data.frame(n = w9$n, r = w9$med_width.split / w9$med_width.full), median), row.names = FALSE)
+
+## ---- table: cov_all for the clearest cell of each scenario ----
+cell <- function(tag, w, set, ms) { x <- w[w$setting == set, ]
+  cat(sprintf("%s (%d): %s\n", tag, set, paste(sapply(ms, function(m) sprintf("%s cov_all %.1f",
+      m, 100 * x[[paste0("cov_all.", m)]])), collapse = "; "))) }
+cat("\n")
+cell("S1", w1, 7003, c("naive", "full", "split")); cell("S2", w2, 8077, c("naive", "full", "split"))
+cell("S3", w3, 9018, c("naive", "full", "split")); cell("S4", w4, 10005, c("naive", "full", "split"))
+cell("S5", w5, 11002, c("naive", "full", "split")); cell("S6", w6, 12063, c("naive", "full", "split"))
+cell("S7", w7, 13024, c("naive", "full", "split")); cell("S8", w8, 14041, c("naive", "full", "split"))
+cell("S9", w9, 15153, c("naive", "full", "split"))
+
+## ---- S9 honesty checks ----
+x <- w9[w9$win, ]
+cat("S9 wins with split report rate < 0.5:", sum(x$report_rate.split < 0.5), "of", nrow(x),
+    "; split cov_all >= full cov_all:", sum(x$cov_all.split >= x$cov_all.full), "of", nrow(x), "\n")
+y <- w9[w9$keep_xy, ]
+cat("S9 XY kept: split report rate min", min(y$report_rate.split), "; split beats full", sum(y$split_beats_full),
+    "of 192; of those naive also consistent", sum(y$split_beats_full & ok(y$cov.naive, y$cov_mcse.naive)), "\n")
+row_out("S9 keep_xy TRUE example", w9[w9$setting == 15304, ], c("naive", "full", "split", "mh"))
+cat("S9 XY kept, naive consistent:", sum(ok(y$cov.naive, y$cov_mcse.naive)), "of 192; naive beats full (naive ok, full low):",
+    sum(ok(y$cov.naive, y$cov_mcse.naive) & y$full_low), "\n")
