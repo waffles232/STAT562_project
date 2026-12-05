@@ -16,3 +16,6 @@ results/raw_*.rds
 # Many-sites run: per-setting parts (merged into raw_manysites_*.rds) and logs
 results/manysites_parts_*/
 results/*.log
+
+# Split wins: per-setting parts (merged into raw_s<k>_*.rds)
+results/s*_parts_*/
