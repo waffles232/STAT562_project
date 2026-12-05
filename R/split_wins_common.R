@@ -26,8 +26,10 @@
 # finished setting in results/<tag>_parts_<reps>/ (a stopped run resumes), and
 # writes results/raw_<tag>_<reps>.rds, results/summary_<tag>_<reps>.csv and
 # results/errors_<tag>_<reps>.csv. A replication that errors is logged in the
-# errors file and also kept as failure rows (failed = TRUE, error = TRUE), one
-# per method seen in that setting, so it is never dropped silently.
+# errors file and also kept as failure rows (failed = TRUE, error = TRUE,
+# covers_all = FALSE), one per method seen in that setting, so it is never
+# dropped silently. Each part file stores its grid row and replication count;
+# on resume a part file that does not match is recomputed.
 
 SW_REQUIRED <- c("setting", "rep", "method", "reported", "est", "lo", "hi",
                  "truth", "failed", "covers_all")
@@ -61,7 +63,7 @@ sw_run_setting <- function(s, sim_fun, reps) {
     fail <- expand.grid(method = meth, rep = err_reps, stringsAsFactors = FALSE)
     fail$setting <- s$setting; fail$reported <- FALSE
     fail$est <- NA_real_; fail$lo <- NA_real_; fail$hi <- NA_real_; fail$truth <- NA_real_
-    fail$failed <- TRUE; fail$covers_all <- NA; fail$error <- TRUE
+    fail$failed <- TRUE; fail$covers_all <- FALSE; fail$error <- TRUE   # a failure is a miss
     raw <- sw_bind(list(raw, fail))
   }
   list(raw = raw, errors = do.call(rbind, errs), secs = proc.time()[["elapsed"]] - t0)
@@ -90,7 +92,20 @@ run_scenario <- function(grid, sim_fun, tag, reps,
   dir.create(part_dir, recursive = TRUE, showWarnings = FALSE)
   part_file <- function(id) file.path(part_dir, sprintf("s%05d.rds", id))
 
-  todo <- grid$setting[!file.exists(part_file(grid$setting))]
+  # A part file is reused only if it was made for this very grid row and
+  # replication count; any other part file (old code, changed grid) is
+  # recomputed and overwritten.
+  row_of <- function(id) as.list(grid[grid$setting == id, , drop = FALSE])
+  part_ok <- function(id) {
+    if (!file.exists(part_file(id))) return(FALSE)
+    p <- tryCatch(readRDS(part_file(id)), error = function(e) NULL)
+    !is.null(p) && identical(p$reps, row_of(id)$reps_run) && identical(p$s, row_of(id))
+  }
+  ok <- vapply(grid$setting, part_ok, TRUE)
+  stale <- grid$setting[!ok & file.exists(part_file(grid$setting))]
+  if (length(stale)) cat("Part files that do not match the grid or reps, recomputed:",
+                         paste(stale, collapse = " "), "\n")
+  todo <- grid$setting[!ok]
   if (!is.null(grid$K)) todo <- todo[order(-grid$K[match(todo, grid$setting)], todo)]   # big tables first
   cat(sprintf("%s  %s: %d settings (%d to run), reps %d, %d cores\n",
               format(Sys.time(), "%Y-%m-%d %H:%M:%S"), tag, nrow(grid), length(todo), reps, cores))
@@ -106,6 +121,7 @@ run_scenario <- function(grid, sim_fun, tag, reps,
     task <- function(id) {
       s <- grid[grid$setting == id, , drop = FALSE]
       res <- sw_run_setting(s, sim_fun, s$reps_run)
+      res$s <- as.list(s); res$reps <- s$reps_run   # checked on resume
       saveRDS(res, file.path(part_dir, sprintf("s%05d.rds", id)))
       if (is.null(res$errors)) 0L else nrow(res$errors)
     }
@@ -126,7 +142,7 @@ run_scenario <- function(grid, sim_fun, tag, reps,
     }
   }
 
-  parts <- lapply(grid$setting, function(id) if (file.exists(part_file(id))) readRDS(part_file(id)))
+  parts <- lapply(grid$setting, function(id) if (part_ok(id)) readRDS(part_file(id)))
   missing <- grid$setting[vapply(parts, is.null, TRUE)]
   if (length(missing)) cat("MISSING settings (not saved):", paste(missing, collapse = " "), "\n")
   raw  <- sw_bind(lapply(parts, `[[`, "raw"))
@@ -170,7 +186,10 @@ summarise_sw <- function(raw, grid) {
     cov_all <- if (length(ca)) mean(ca) else NA_real_
     data.frame(
       setting = d$setting[1], method = d$method[1], n_rep = nrow(d),
-      report_rate = mean(d$reported %in% TRUE), fail_rate = mean(d$failed %in% TRUE),
+      # report_rate leaves out errored replications (counted in n_error and
+      # in fail_rate, where an error is a failure).
+      report_rate = if (any(!(d$error %in% TRUE))) mean(d$reported[!(d$error %in% TRUE)] %in% TRUE) else NA_real_,
+      fail_rate = mean(d$failed %in% TRUE | d$error %in% TRUE),
       n_error = sum(d$error %in% TRUE),
       cov = cov, cov_n = nrow(ok), cov_mcse = sw_mcse(cov, nrow(ok)),
       cov_all = cov_all, cov_all_n = length(ca), cov_all_mcse = sw_mcse(cov_all, length(ca)),
