@@ -1,0 +1,9 @@
+Base seed: 562
+Replications: 500
+Rules: AIC, BIC
+Search: backward
+Split: exact 0.3
+Forced XY methods: TRUE
+Heuristic check: TRUE
+Confidence level: 0.95
+Cores: 1
