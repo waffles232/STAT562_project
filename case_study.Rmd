@@ -1,0 +1,294 @@
+---
+title: "Case Study: Post-Selection Inference on Two Real 2 × 2 × K Tables"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.width = 9.5, fig.height = 5.5)
+options(knitr.kable.NA = "—")
+
+summ   <- read.csv("results/case_study_summary.csv", stringsAsFactors = FALSE)
+splits <- read.csv("results/case_study_splits.csv",  stringsAsFactors = FALSE)
+
+B_splits <- max(summ$B, na.rm = TRUE)
+
+method_labels <- c(
+  full       = "Full model",
+  mh         = "Mantel-Haenszel",
+  naive_kept = "Naive (XY kept)",
+  split_kept = "Split (XY kept)",
+  naive_drop = "Naive (XY may drop)",
+  split_drop = "Split (XY may drop)"
+)
+```
+
+# Overview and Datasets
+
+To connect our simulation findings to real data analysis, we apply the same **six methods** evaluated in the simulation study (`Full model`, `Mantel-Haenszel`, `Naive (XY kept)`, `Split (XY kept)`, `Naive (XY may drop)`, and `Split (XY may drop)`) under both **AIC** and **BIC** backward elimination ($B = `r B_splits`$ random 50/50 splits) to two canonical $2 \times 2 \times K$ contingency tables from Agresti:
+
+1. **8-Center Clinical Trial** (*Beitler & Landis, 1985; Agresti Table 6.9*): $2 \times 2 \times 8$ table ($n = 273$, 32 cells, 2 observed zero cells) cross-classifying Treatment ($X$: Control vs. Drug), Response ($Y$: Failure vs. Success), and Clinic Center ($Z$: 8 centers). Represents a **sparse, multi-stratum table with strong confounding**.
+2. **Dayton High School Drug Survey** (*Agresti Table 8.3*): $2 \times 2 \times 2$ table ($n = 2{,}276$, 8 cells, 0 observed zero cells, though two cells have counts of 2 and 3) cross-classifying Cigarette use ($X$), Marijuana use ($Y$), and Alcohol use ($Z$). Serves as a **dense, large-$n$ contrast**.
+
+Because the true conditional log odds ratio $\beta_{XY}$ is unknown in real data, we cannot evaluate coverage here. Instead, these datasets demonstrate **collapsibility bias**, **Mantel–Haenszel vs. full-model agreement**, **boundary behavior via `eMLEloglin`**, **CI width inflation**, and **split-to-split instability**.
+
+---
+
+# Summary Comparison (All 6 Methods)
+
+For `Split` methods, `Est`, `95% CI`, and `Width` report medians across all splits where `X:Y` was retained and estimable (`exists` or `boundary_estimable`), and `Est IQR` reports the interquartile range ($Q_{75} - Q_{25}$) of $\hat{\beta}_{XY}$ across those splits.
+
+```{r summary-table}
+fmt_ci <- function(lo, hi) {
+  ifelse(is.na(lo) | is.na(hi), NA_character_,
+         sprintf("[%.3f, %.3f]", lo, hi))
+}
+
+tab <- data.frame(
+  Dataset   = summ$label,
+  Rule      = summ$rule,
+  Method    = unname(method_labels[summ$method]),
+  Model     = summ$model,
+  Keep      = sprintf("%.3f", summ$keep_rate),
+  Boundary  = ifelse(is.na(summ$boundary_rate), NA_character_,
+                     sprintf("%.3f", summ$boundary_rate)),
+  Fail      = ifelse(is.na(summ$fail_rate), NA_character_,
+                     sprintf("%.3f", summ$fail_rate)),
+  Est       = ifelse(is.na(summ$est), NA_character_,
+                     sprintf("%.3f", summ$est)),
+  `Est IQR` = ifelse(is.na(summ$est_iqr), NA_character_,
+                     sprintf("%.3f", summ$est_iqr)),
+  `95% CI`  = fmt_ci(summ$lo, summ$hi),
+  Width     = ifelse(is.na(summ$width), NA_character_,
+                     sprintf("%.3f", summ$width)),
+  check.names = FALSE
+)
+
+knitr::kable(tab, align = "llllrrrrrrr",
+             caption = "Comparison of all six inference methods across both datasets and selection rules.")
+```
+
+---
+
+# Model-Selection Instability Across Random Splits
+
+On the dense **Dayton** dataset ($n = 2{,}276$), both AIC and BIC select `(XY, XZ, YZ)` in 100% of the `r B_splits` splits under both `XY kept` and `XY may drop`. On the sparse **8-Center** dataset ($n = 273$), however, the selected model depends heavily on the random 50/50 split and whether `X:Y` is protected from elimination.
+
+```{r model-breakdown-table}
+ec_splits <- splits[splits$dataset == "eight_center", ]
+ec_splits$group <- paste(ec_splits$rule,
+                         ifelse(ec_splits$method == "split_kept", "XY kept", "XY may drop"),
+                         sep = " | ")
+grp_order <- c("AIC | XY kept", "AIC | XY may drop", "BIC | XY kept", "BIC | XY may drop")
+ec_splits$group <- factor(ec_splits$group, levels = grp_order)
+
+mod_tab <- as.data.frame.matrix(table(ec_splits$group, ec_splits$model))
+mod_pct <- round(100 * mod_tab / rowSums(mod_tab), 1)
+
+mod_display <- as.data.frame(
+  mapply(function(cnt, pct) sprintf("%d (%.1f%%)", cnt, pct),
+         mod_tab, mod_pct, SIMPLIFY = FALSE),
+  row.names = rownames(mod_tab),
+  check.names = FALSE
+)
+
+knitr::kable(mod_display, align = rep("r", ncol(mod_display)),
+             caption = "8-Center Clinical Trial: models selected on the 50% selection half across 500 random splits (count and percentage).")
+```
+
+```{r model-breakdown-plot, fig.height=4.8}
+par(mfrow = c(1, 2), mar = c(5.5, 4.5, 3.2, 1))
+ord <- names(sort(colSums(mod_tab), decreasing = TRUE))
+
+for (m_type in c("XY kept", "XY may drop")) {
+  rows <- paste(c("AIC", "BIC"), m_type, sep = " | ")
+  mat  <- as.matrix(mod_pct[rows, ord, drop = FALSE])
+  keep_cols <- colSums(mat) > 0
+  mat  <- mat[, keep_cols, drop = FALSE]
+
+  bp <- barplot(
+    mat, beside = TRUE, col = c("#2b6cb0", "#dd6b20"), border = NA,
+    ylim = c(0, 108),
+    ylab = "Percentage of splits (%)",
+    main = paste0("8-Center: Split (", m_type, ")"),
+    las = 2, cex.names = 0.85
+  )
+  text(bp, mat + 3.2, labels = sprintf("%.1f%%", mat), cex = 0.78)
+  legend("topright", legend = c("AIC", "BIC"), fill = c("#2b6cb0", "#dd6b20"),
+         bty = "n", title = "Rule", cex = 0.85)
+}
+```
+
+---
+
+# Split-to-Split Distribution of $\hat{\beta}_{XY}$
+
+## 8-Center Clinical Trial (Sparse, $K = 8$)
+
+The panels below compare the distribution of $\hat{\beta}_{XY}$ across estimable splits under `XY kept` (left) vs. `XY may drop` (right). Vertical lines mark `Full` (solid blue), `Mantel-Haenszel` (dot-dash purple), `Naive` (dashed red, when `X:Y` is retained), and the `Split median` (dotted green).
+
+```{r beta-dist-8center, fig.height=6.5}
+par(mfrow = c(2, 2), mar = c(4.5, 4.5, 3.2, 1.2))
+
+ec_combos <- list(
+  list(rule = "AIC", sm = "split_kept", nm = "naive_kept", title = "8-Center | AIC | XY kept"),
+  list(rule = "AIC", sm = "split_drop", nm = "naive_drop", title = "8-Center | AIC | XY may drop"),
+  list(rule = "BIC", sm = "split_kept", nm = "naive_kept", title = "8-Center | BIC | XY kept"),
+  list(rule = "BIC", sm = "split_drop", nm = "naive_drop", title = "8-Center | BIC | XY may drop")
+)
+
+for (cb in ec_combos) {
+  sub_sp <- splits[splits$dataset == "eight_center" & splits$rule == cb$rule &
+                   splits$method == cb$sm & splits$kept &
+                   splits$status %in% c("exists", "boundary_estimable"), ]
+  sub_sm <- summ[summ$dataset == "eight_center" & summ$rule == cb$rule, ]
+
+  full_est  <- sub_sm$est[sub_sm$method == "full"]
+  mh_est    <- sub_sm$est[sub_sm$method == "mh"]
+  naive_est <- sub_sm$est[sub_sm$method == cb$nm]
+
+  xr <- range(c(sub_sp$est, full_est, mh_est, naive_est), na.rm = TRUE)
+  pad <- diff(xr) * 0.08
+
+  hist(sub_sp$est, breaks = 20, col = "#cbd5e0", border = "white",
+       xlim = c(xr[1] - pad, xr[2] + pad),
+       xlab = expression(hat(beta)[XY] ~ "(inference half)"),
+       main = sprintf("%s (kept: %d / %d)", cb$title, nrow(sub_sp), B_splits),
+       las = 1)
+
+  abline(v = full_est, col = "#2b6cb0", lwd = 2.2)
+  abline(v = mh_est,   col = "#805ad5", lwd = 2.0, lty = 4)
+  if (!is.na(naive_est)) {
+    abline(v = naive_est, col = "#c53030", lwd = 2.2, lty = 2)
+  }
+  abline(v = median(sub_sp$est), col = "#2f855a", lwd = 2.2, lty = 3)
+
+  leg_lab <- c("Full", "MH", "Split median")
+  leg_col <- c("#2b6cb0", "#805ad5", "#2f855a")
+  leg_lty <- c(1, 4, 3)
+  if (!is.na(naive_est)) {
+    leg_lab <- c("Full", "MH", "Naive", "Split median")
+    leg_col <- c("#2b6cb0", "#805ad5", "#c53030", "#2f855a")
+    leg_lty <- c(1, 4, 2, 3)
+  }
+  legend("topleft", legend = leg_lab, col = leg_col, lty = leg_lty,
+         lwd = 2, bty = "n", cex = 0.80)
+}
+```
+
+## Dayton Drug Survey (Dense, $K = 2$)
+
+Because `XY kept` and `XY may drop` produce identical models (`(XY, XZ, YZ)`) in all 500 splits on Dayton, one panel per selection rule summarizes both.
+
+```{r beta-dist-dayton, fig.height=4.0}
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3.2, 1.2))
+
+for (rule in c("AIC", "BIC")) {
+  sub_sp <- splits[splits$dataset == "dayton" & splits$rule == rule &
+                   splits$method == "split_kept" & splits$kept &
+                   splits$status %in% c("exists", "boundary_estimable"), ]
+  sub_sm <- summ[summ$dataset == "dayton" & summ$rule == rule, ]
+
+  full_est <- sub_sm$est[sub_sm$method == "full"]
+  mh_est   <- sub_sm$est[sub_sm$method == "mh"]
+
+  xr <- range(c(sub_sp$est, full_est, mh_est), na.rm = TRUE)
+  pad <- diff(xr) * 0.08
+
+  hist(sub_sp$est, breaks = 20, col = "#cbd5e0", border = "white",
+       xlim = c(xr[1] - pad, xr[2] + pad),
+       xlab = expression(hat(beta)[XY] ~ "(inference half)"),
+       main = sprintf("Dayton | %s (kept: %d / %d)", rule, nrow(sub_sp), B_splits),
+       las = 1)
+
+  abline(v = full_est, col = "#2b6cb0", lwd = 2.2)
+  abline(v = mh_est,   col = "#805ad5", lwd = 2.0, lty = 4)
+  abline(v = median(sub_sp$est), col = "#2f855a", lwd = 2.2, lty = 3)
+  legend("topright", legend = c("Full / Naive", "MH", "Split median"),
+         col = c("#2b6cb0", "#805ad5", "#2f855a"), lty = c(1, 4, 3),
+         lwd = 2, bty = "n", cex = 0.82)
+}
+```
+
+---
+
+# Interval Width and Sparsity / Boundary Diagnostics
+
+```{r width-boxplots, fig.height=4.8}
+par(mfrow = c(1, 2), mar = c(6.5, 4.5, 3.2, 1.2))
+
+for (ds_id in c("eight_center", "dayton")) {
+  ds_lab <- summ$label[summ$dataset == ds_id][1]
+  get_w <- function(r, m) {
+    d <- splits[splits$dataset == ds_id & splits$rule == r & splits$method == m &
+                splits$kept & splits$status %in% c("exists", "boundary_estimable"), ]
+    d$width
+  }
+
+  w_list <- list(
+    `AIC\nXY kept`  = get_w("AIC", "split_kept"),
+    `AIC\nmay drop` = get_w("AIC", "split_drop"),
+    `BIC\nXY kept`  = get_w("BIC", "split_kept"),
+    `BIC\nmay drop` = get_w("BIC", "split_drop")
+  )
+
+  w_full  <- summ$width[summ$dataset == ds_id & summ$rule == "AIC" & summ$method == "full"]
+  w_mh    <- summ$width[summ$dataset == ds_id & summ$rule == "AIC" & summ$method == "mh"]
+  w_naive <- summ$width[summ$dataset == ds_id & summ$rule == "AIC" & summ$method == "naive_kept"]
+
+  yr <- range(c(unlist(w_list), w_full, w_mh, w_naive), na.rm = TRUE)
+  boxplot(w_list, col = c("#90cdf4", "#63b3ed", "#fbd38d", "#f6ad55"),
+          border = "#2d3748", ylim = c(yr[1] * 0.90, yr[2] * 1.10),
+          ylab = "95% CI Width", main = paste0(ds_lab, ": CI Width"),
+          las = 2, cex.axis = 0.85)
+
+  abline(h = w_full,  col = "#2b6cb0", lwd = 2)
+  abline(h = w_mh,    col = "#805ad5", lwd = 2, lty = 4)
+  abline(h = w_naive, col = "#c53030", lwd = 2, lty = 2)
+  legend("topright", legend = c("Full", "MH", "Naive (XY kept)"),
+         col = c("#2b6cb0", "#805ad5", "#c53030"), lty = c(1, 4, 2),
+         lwd = 2, bty = "n", cex = 0.80)
+}
+```
+
+```{r sparsity-diagnostics}
+diag_list <- lapply(
+  split(splits, list(splits$dataset, splits$rule, splits$method), drop = TRUE),
+  function(d) {
+    kept_d <- d[d$kept, , drop = FALSE]
+    data.frame(
+      Dataset          = d$label[1],
+      Rule             = d$rule[1],
+      Method           = unname(method_labels[d$method[1]]),
+      `Mean Zeros (A)` = round(mean(d$zero_cells_A), 2),
+      `Mean Zeros (B)` = round(mean(d$zero_cells_B), 2),
+      `Max Zeros (B)`  = max(d$zero_cells_B),
+      `Boundary (%)`   = if (nrow(kept_d)) round(100 * mean(kept_d$status == "boundary_estimable"), 1) else NA_real_,
+      `Fail (%)`       = if (nrow(kept_d)) round(100 * mean(kept_d$status %in% c("not_estimable", "error")), 1) else NA_real_,
+      `Heur Agree (%)` = if (nrow(kept_d)) round(100 * mean(kept_d$heur_fail == (kept_d$status == "not_estimable"), na.rm = TRUE), 1) else NA_real_,
+      check.names = FALSE
+    )
+  }
+)
+diag_df <- do.call(rbind, diag_list)
+diag_df <- diag_df[order(diag_df$Dataset, diag_df$Rule, diag_df$Method), ]
+rownames(diag_df) <- NULL
+
+knitr::kable(diag_df, align = "lllrrrrrr",
+             caption = "Sparsity, boundary, and MLE-existence diagnostics across 500 random 50/50 splits.")
+```
+
+---
+
+# Key Takeaways
+
+1. **Full model and Mantel–Haenszel agree closely on both datasets:** On the 8-Center trial, `Full` ($\hat{\beta}_{XY} = 0.777$, 95% CI $[0.176, 1.378]$) and `Mantel-Haenszel` ($\hat{\beta}_{XY} = 0.758$, 95% CI $[0.163, 1.353]$) both detect a clear positive treatment effect with nearly identical precision (`width = 1.202` vs. `1.190`). On Dayton, they again match closely (`2.848` vs. `2.856`).
+2. **Real-world collapsibility bias persists even when `X:Y` is protected (`keep_xy = TRUE`):** On 8-Center, `Naive (XY kept)` drops `X:Z` under both AIC and BIC, pulling $\hat{\beta}_{XY}$ down to `0.404` (95% CI $[-0.089, 0.897]$) and erasing statistical significance. `Split (XY kept)` eliminates the `XY`-dropping lottery (`Keep = 1.000`), yet still drops `X:Z` in `92.0%` of AIC splits and `100%` of BIC splits, leaving its median estimate biased downward (`0.422` AIC, `0.410` BIC) while paying the width penalty (`1.412` / `1.408`). This qualifies our many-sites simulation finding: nuisance-only selection is only safe when confounding is weak, whereas `Mantel-Haenszel` remains safe under strong confounding.
+3. **Finite-sample conditioning compounds the problem when `X:Y` may drop:** Under `Split (XY may drop)`, `X:Y` survives in only `40.4%` of AIC splits and `7.0%` of BIC splits, and the median inference-half estimate drops further (`0.209` AIC; `-0.108` BIC) because conditioning on Half A having a large positive `X:Y` association forces the complementary Half B of a fixed dataset to have systematically weaker `X:Y` counts.
+4. **Sparsity triggers boundary fits far more often than non-estimable MLEs:** Halving the 8-Center table ($n = 273$) increases zero cells from 2 to `5.3` per half on average, pushing `45.7%`–`72.8%` of kept splits onto `boundary_estimable` with `0%` MLE failures and `100%` agreement between the `glm()` heuristic and `eMLEloglin`.
+5. **Dense tables isolate the exact $\sqrt{2}$ split tax:** On Dayton ($n = 2{,}276$), all selection variants agree 100% of the time on `(XY, XZ, YZ)`, isolating the exact theoretical $\sqrt{2}$ (`1.414`$\times$) width inflation of 50/50 splitting (`0.908` vs. `0.642`).

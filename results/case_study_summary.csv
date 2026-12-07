@@ -1,0 +1,25 @@
+"dataset","label","n","K","zero_cells","rule","method","B","model","keep_rate","fail_rate","boundary_rate","est","est_iqr","se","lo","hi","width"
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","full",1,"(XY, XZ, YZ)",1,0,0,0.777,NA,0.307,0.176,1.378,1.202
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","mh",1,"Mantel-Haenszel",1,0,0,0.758,NA,0.303,0.163,1.353,1.19
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","naive_kept",1,"(XY, YZ)",1,0,0,0.404,NA,0.251,-0.089,0.897,0.986
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","split_kept",500,"mode: (XY, YZ)",1,0,0.728,0.422,0.351,0.36,-0.294,1.124,1.412
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","naive_drop",1,"(XY, YZ)",1,0,0,0.404,NA,0.251,-0.089,0.897,0.986
+"eight_center","8-Center Clinical Trial",273,8,2,"AIC","split_drop",500,"mode: (YZ)",0.404,0,0.703,0.209,0.196,0.361,-0.507,0.897,1.415
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","full",1,"(XY, XZ, YZ)",1,0,0,0.777,NA,0.307,0.176,1.378,1.202
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","mh",1,"Mantel-Haenszel",1,0,0,0.758,NA,0.303,0.163,1.353,1.19
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","naive_kept",1,"(XY, YZ)",1,0,0,0.404,NA,0.251,-0.089,0.897,0.986
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","split_kept",500,"mode: (XY, YZ)",1,0,0.562,0.41,0.349,0.359,-0.294,1.107,1.408
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","naive_drop",1,"(YZ)",0,NA,NA,NA,NA,NA,NA,NA,NA
+"eight_center","8-Center Clinical Trial",273,8,2,"BIC","split_drop",500,"mode: (YZ)",0.07,0,0.457,-0.108,0.17,0.361,-0.832,0.607,1.415
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","full",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","mh",1,"Mantel-Haenszel",1,0,0,2.856,NA,0.165,2.533,3.178,0.645
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","naive_kept",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","split_kept",500,"mode: (XY, XZ, YZ)",1,0,0.016,2.852,0.227,0.232,2.4,3.301,0.908
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","naive_drop",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"AIC","split_drop",500,"mode: (XY, XZ, YZ)",1,0,0.016,2.852,0.227,0.232,2.4,3.301,0.908
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","full",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","mh",1,"Mantel-Haenszel",1,0,0,2.856,NA,0.165,2.533,3.178,0.645
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","naive_kept",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","split_kept",500,"mode: (XY, XZ, YZ)",1,0,0.016,2.85,0.23,0.232,2.397,3.3,0.908
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","naive_drop",1,"(XY, XZ, YZ)",1,0,0,2.848,NA,0.164,2.527,3.169,0.642
+"dayton","Dayton Drug Survey",2276,2,0,"BIC","split_drop",500,"mode: (XY, XZ, YZ)",1,0,0.016,2.85,0.23,0.232,2.397,3.3,0.908
