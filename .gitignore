@@ -12,3 +12,5 @@ main.html
 
 # Large raw simulation results (regenerate with run_simulation.R)
 results/raw_*.rds
+results/settings_200
+results/settings_2000
